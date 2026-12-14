@@ -15,16 +15,23 @@ subprojects {
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
+
+subprojects {
+    if (project.name != "app") {
+        plugins.withId("com.android.library") {
+            extensions
+                .findByType(com.android.build.api.variant.LibraryAndroidComponentsExtension::class.java)
+                ?.finalizeDsl { ext ->
+                    ext.compileSdk = 36
+                }
+        }
+    }
+}
+
 subprojects {
     project.evaluationDependsOn(":app")
 }
 
 tasks.register<Delete>("clean") {
     delete(rootProject.layout.buildDirectory)
-}
-subprojects {
-    afterEvaluate {
-        extensions.findByType(com.android.build.api.dsl.LibraryExtension::class.java)?.compileSdk = 36
-        extensions.findByType(com.android.build.api.dsl.ApplicationExtension::class.java)?.compileSdk = 36
-    }
 }
