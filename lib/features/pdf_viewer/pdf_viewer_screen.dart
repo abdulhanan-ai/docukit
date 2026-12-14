@@ -41,12 +41,12 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
 
   Future<void> _pickPdf() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final picked = await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: ['pdf'],
       );
-      if (result == null || result.files.single.path == null) return;
-      await _loadPdf(File(result.files.single.path!));
+      if (picked == null || picked.path == null) return;
+      await _loadPdf(File(picked.path!));
     } catch (e) {
       setState(() => _error = 'Could not pick PDF: $e');
     }

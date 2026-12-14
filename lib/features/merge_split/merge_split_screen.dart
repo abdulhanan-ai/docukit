@@ -49,14 +49,13 @@ class _MergeSplitScreenState extends State<MergeSplitScreen> {
 
   Future<void> _pickMergePdfs() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final files = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['pdf'],
-        allowMultiple: true,
       );
-      if (result == null) return;
+      if (files.isEmpty) return;
       setState(() {
-        for (final f in result.files) {
+        for (final f in files) {
           if (f.path != null) _mergeFiles.add(File(f.path!));
         }
       });
@@ -92,12 +91,12 @@ class _MergeSplitScreenState extends State<MergeSplitScreen> {
 
   Future<void> _pickSplitPdf() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final picked = await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: ['pdf'],
       );
-      if (result == null || result.files.single.path == null) return;
-      final file = File(result.files.single.path!);
+      if (picked == null || picked.path == null) return;
+      final file = File(picked.path!);
       final pages = await PdfService.getPageCount(file);
       if (!mounted) return;
       setState(() {

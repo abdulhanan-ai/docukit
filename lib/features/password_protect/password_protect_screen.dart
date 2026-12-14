@@ -31,12 +31,12 @@ class _PasswordProtectScreenState extends State<PasswordProtectScreen> {
 
   Future<void> _pickPdf() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final picked = await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: ['pdf'],
       );
-      if (result == null || result.files.single.path == null) return;
-      setState(() => _selectedPdf = File(result.files.single.path!));
+      if (picked == null || picked.path == null) return;
+      setState(() => _selectedPdf = File(picked.path!));
     } catch (e) {
       _showMsg('Could not pick PDF: $e');
     }

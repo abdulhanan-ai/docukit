@@ -17,18 +17,6 @@ subprojects {
 }
 
 subprojects {
-    if (project.name != "app") {
-        plugins.withId("com.android.library") {
-            extensions
-                .findByType(com.android.build.api.variant.LibraryAndroidComponentsExtension::class.java)
-                ?.finalizeDsl { ext ->
-                    ext.compileSdk = 36
-                }
-        }
-    }
-}
-
-subprojects {
     project.evaluationDependsOn(":app")
 }
 

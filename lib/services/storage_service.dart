@@ -127,9 +127,11 @@ class StorageService {
   }
 
   static Future<void> shareFile(File file, {String? text}) async {
-    await Share.shareXFiles(
-      [XFile(file.path)],
-      text: text ?? 'Shared via DocuKit (100% Offline)',
+    await SharePlus.instance.share(
+      ShareParams(
+        files: [XFile(file.path)],
+        text: text ?? 'Shared via DocuKit (100% Offline)',
+      ),
     );
   }
 
