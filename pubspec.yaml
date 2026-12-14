@@ -40,10 +40,10 @@ dependencies:
   share_plus: ^13.0.0
   path_provider: ^2.1.4
   path: ^1.9.0
-  pdf: ^3.11.1
-  image: 4.5.4
-  syncfusion_flutter_pdf: ^28.1.33
-  printing: ^5.13.4
+  pdf: ^3.13.0
+  image: ^4.13.0
+  syncfusion_flutter_pdf: ^35.0.0
+  printing: ^5.15.0
   intl: ^0.20.2
   shared_preferences: ^2.3.2
 
