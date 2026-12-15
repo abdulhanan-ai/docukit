@@ -2,9 +2,11 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/theme_controller.dart';
 import '../../core/widgets/animated_widgets.dart';
+import '../pdf_viewer/pdf_viewer_screen.dart';
 import 'office_viewer_screen.dart';
 
 /// Separate dedicated window (Tab 2) for Word (.docx) & PowerPoint (.pptx) viewing.
@@ -13,16 +15,30 @@ class OfficeHubScreen extends StatelessWidget {
 
   const OfficeHubScreen({super.key, required this.themeController});
 
-  Future<void> _pickAndOpen(BuildContext context, List<String> extensions) async {
+  /// Uses FileType.any so Android shows ALL files (Downloads, WhatsApp Documents, Recent)
+  /// without hiding .docx/.pptx files saved with generic MIME types.
+  Future<void> _pickAndOpen(BuildContext context, List<String> expectedExts) async {
     try {
       final picked = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: extensions,
+        type: FileType.any,
       );
       if (picked == null || picked.path == null || !context.mounted) return;
-      Navigator.of(context).push(
-        docuRoute(OfficeViewerScreen(file: File(picked.path!))),
-      );
+      final file = File(picked.path!);
+      final ext = p.extension(file.path).toLowerCase().replaceFirst('.', '');
+
+      if (ext == 'docx' || ext == 'pptx') {
+        Navigator.of(context).push(docuRoute(OfficeViewerScreen(file: file)));
+      } else if (ext == 'pdf') {
+        Navigator.of(context).push(docuRoute(PdfViewerScreen(initialFile: file)));
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Please select a .${expectedExts.join(' or .')} file (selected .$ext).',
+            ),
+          ),
+        );
+      }
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

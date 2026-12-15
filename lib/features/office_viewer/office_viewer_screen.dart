@@ -101,15 +101,21 @@ class _OfficeViewerScreenState extends State<OfficeViewerScreen> {
   }
   .docx-wrapper {
     background: #E5E7EB !important;
-    padding: 8px 6px !important;
+    padding: 10px 0 !important;
     display: flex;
     flex-direction: column;
     align-items: center;
   }
-  .docx-wrapper > section.docx {
-    box-shadow: 0 4px 16px rgba(0,0,0,0.16) !important;
-    margin-bottom: 14px !important;
-    max-width: 100% !important;
+  .docx-page-slot {
+    overflow: hidden;
+    margin-bottom: 14px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.16);
+    background: #ffffff;
+  }
+  .docx-wrapper > section.docx,
+  .docx-page-slot > section.docx {
+    box-shadow: none !important;
+    margin: 0 !important;
   }
 </style>
 <script>$jszipJs</script>
@@ -134,14 +140,22 @@ class _OfficeViewerScreenState extends State<OfficeViewerScreen> {
           breakPages: true,
           useBase64URL: true
         });
-        // Auto-fit wide A4 pages cleanly to mobile viewport width
-        const sections = container.querySelectorAll('section.docx');
-        const vw = window.innerWidth - 16;
+        // Scale each full-width A4 page proportionally to fit phone width cleanly (like a PDF!)
+        const sections = Array.from(container.querySelectorAll('section.docx'));
+        const vw = Math.max(window.innerWidth - 16, 300);
         sections.forEach(sec => {
           const sw = sec.offsetWidth;
-          if (sw > vw && vw > 0) {
+          const sh = sec.offsetHeight;
+          if (sw > vw && sw > 0) {
             const scale = vw / sw;
-            sec.style.zoom = scale;
+            const slot = document.createElement('div');
+            slot.className = 'docx-page-slot';
+            slot.style.width = Math.round(sw * scale) + 'px';
+            slot.style.height = Math.round(sh * scale) + 'px';
+            sec.parentNode.insertBefore(slot, sec);
+            slot.appendChild(sec);
+            sec.style.transformOrigin = 'top left';
+            sec.style.transform = 'scale(' + scale + ')';
           }
         });
         DocuKitBridge.postMessage('RENDERED');
