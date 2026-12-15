@@ -37,5 +37,5 @@ jobs:
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DocuKit-v1.0-release-apk
+          name: DocuKit-v2.0-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk

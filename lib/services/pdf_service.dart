@@ -91,24 +91,31 @@ class PdfService {
     return result;
   }
 
-  /// Splits / extracts a 1-based inclusive page range [startPage..endPage] into a new PDF.
-  static Future<Uint8List> splitPdf({
+  /// Splits / extracts an arbitrary list of 1-based selected pages (e.g. [1, 3, 5, 8]) into a new PDF.
+  static Future<Uint8List> splitPdfPages({
     required File sourceFile,
-    required int startPage,
-    required int endPage,
+    required List<int> selectedPages,
   }) async {
     final bytes = await sourceFile.readAsBytes();
     final sourceDoc = sf.PdfDocument(inputBytes: bytes);
     final total = sourceDoc.pages.count;
 
-    final safeStart = startPage.clamp(1, total);
-    final safeEnd = endPage.clamp(safeStart, total);
+    final validPages = selectedPages
+        .where((p) => p >= 1 && p <= total)
+        .toSet()
+        .toList()
+      ..sort();
+
+    if (validPages.isEmpty) {
+      sourceDoc.dispose();
+      throw Exception('Please select at least 1 valid page.');
+    }
 
     final outputDoc = sf.PdfDocument();
     outputDoc.pageSettings.margins.all = 0;
 
-    for (var i = safeStart - 1; i < safeEnd; i++) {
-      final sourcePage = sourceDoc.pages[i];
+    for (final pageNum in validPages) {
+      final sourcePage = sourceDoc.pages[pageNum - 1];
       final template = sourcePage.createTemplate();
       outputDoc.pageSettings.size = sourcePage.size;
       outputDoc.pageSettings.orientation = sourcePage.size.width > sourcePage.size.height
@@ -122,6 +129,16 @@ class PdfService {
     final result = Uint8List.fromList(await outputDoc.save());
     outputDoc.dispose();
     return result;
+  }
+
+  /// Splits / extracts a 1-based inclusive page range [startPage..endPage] into a new PDF.
+  static Future<Uint8List> splitPdf({
+    required File sourceFile,
+    required int startPage,
+    required int endPage,
+  }) async {
+    final pages = [for (var i = startPage; i <= endPage; i++) i];
+    return splitPdfPages(sourceFile: sourceFile, selectedPages: pages);
   }
 
   /// Encrypts a PDF with AES-256 password protection (non-destructive new file).

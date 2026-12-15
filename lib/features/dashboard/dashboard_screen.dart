@@ -438,25 +438,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return Row(
       children: [
         // Brand Logo Icon
-        Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(11),
-            gradient: const LinearGradient(
-              colors: [AppColors.accentTeal, AppColors.vibrantIndigo],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: AppColors.accentTeal.withValues(alpha: 0.28),
-                blurRadius: 10,
-                offset: const Offset(0, 3),
-              ),
-            ],
+        ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: Image.asset(
+            'assets/icon/docukit_logo.png',
+            width: 36,
+            height: 36,
           ),
-          child: const Icon(Icons.layers_rounded, color: Colors.white, size: 20),
         ),
         const SizedBox(width: 11),
         Text(

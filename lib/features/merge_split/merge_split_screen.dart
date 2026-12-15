@@ -25,10 +25,11 @@ class _MergeSplitScreenState extends State<MergeSplitScreen> {
   final TextEditingController _mergeNameCtrl = TextEditingController();
   bool _merging = false;
 
-  // Split state
+  // Split state — supports picking ANY custom individual pages (e.g. 1, 3, 5, 8)
   File? _splitFile;
   int _splitTotalPages = 0;
-  RangeValues _splitRange = const RangeValues(1, 1);
+  final Set<int> _selectedPages = {};
+  final TextEditingController _customRangeCtrl = TextEditingController();
   final TextEditingController _splitNameCtrl = TextEditingController();
   bool _splitting = false;
 
@@ -44,6 +45,7 @@ class _MergeSplitScreenState extends State<MergeSplitScreen> {
   void dispose() {
     _mergeNameCtrl.dispose();
     _splitNameCtrl.dispose();
+    _customRangeCtrl.dispose();
     super.dispose();
   }
 
@@ -102,29 +104,80 @@ class _MergeSplitScreenState extends State<MergeSplitScreen> {
       setState(() {
         _splitFile = file;
         _splitTotalPages = pages;
-        _splitRange = RangeValues(1, pages.toDouble());
-        _splitNameCtrl.text = '${p.basenameWithoutExtension(file.path)}_pages';
+        _selectedPages
+          ..clear()
+          ..add(1); // Start with page 1 selected so user can pick exact pages
+        _customRangeCtrl.text = '1';
+        _splitNameCtrl.text = '${p.basenameWithoutExtension(file.path)}_selected';
       });
     } catch (e) {
       _showMsg('Could not read PDF (may be locked or invalid): $e');
     }
   }
 
+  void _syncTextFromSelection() {
+    final sorted = _selectedPages.toList()..sort();
+    _customRangeCtrl.text = sorted.join(', ');
+  }
+
+  void _applyCustomRangeText(String input) {
+    final parsed = <int>{};
+    for (final part in input.split(',')) {
+      final trimmed = part.trim();
+      if (trimmed.isEmpty) continue;
+      if (trimmed.contains('-')) {
+        final bounds = trimmed.split('-');
+        if (bounds.length == 2) {
+          final start = int.tryParse(bounds[0].trim());
+          final end = int.tryParse(bounds[1].trim());
+          if (start != null && end != null && start <= end) {
+            for (var pNum = start; pNum <= end; pNum++) {
+              if (pNum >= 1 && pNum <= _splitTotalPages) parsed.add(pNum);
+            }
+          }
+        }
+      } else {
+        final single = int.tryParse(trimmed);
+        if (single != null && single >= 1 && single <= _splitTotalPages) {
+          parsed.add(single);
+        }
+      }
+    }
+    setState(() {
+      _selectedPages
+        ..clear()
+        ..addAll(parsed);
+    });
+  }
+
+  void _togglePage(int pageNum) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (_selectedPages.contains(pageNum)) {
+        _selectedPages.remove(pageNum);
+      } else {
+        _selectedPages.add(pageNum);
+      }
+      _syncTextFromSelection();
+    });
+  }
+
   Future<void> _runSplit() async {
-    if (_splitFile == null || _splitTotalPages < 1) return;
+    if (_splitFile == null || _selectedPages.isEmpty) {
+      _showMsg('Select at least 1 page to extract.');
+      return;
+    }
     setState(() => _splitting = true);
     try {
-      final start = _splitRange.start.round();
-      final end = _splitRange.end.round();
-      final bytes = await PdfService.splitPdf(
+      final sorted = _selectedPages.toList()..sort();
+      final bytes = await PdfService.splitPdfPages(
         sourceFile: _splitFile!,
-        startPage: start,
-        endPage: end,
+        selectedPages: sorted,
       );
       final saved = await StorageService.saveBytes(
         bytes: bytes,
         baseName: _splitNameCtrl.text.trim().isEmpty
-            ? 'Split_p${start}_to_$end'
+            ? 'Split_PDF'
             : _splitNameCtrl.text.trim(),
         extension: '.pdf',
       );
@@ -366,7 +419,7 @@ class _MergeSplitScreenState extends State<MergeSplitScreen> {
         children: [
           TactileCard(
             onTap: _pickSplitPdf,
-            padding: const EdgeInsets.all(18),
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
               borderRadius: BorderRadius.circular(18),
@@ -401,7 +454,7 @@ class _MergeSplitScreenState extends State<MergeSplitScreen> {
                       const SizedBox(height: 3),
                       Text(
                         _splitFile == null
-                            ? 'Extract a specific page range into a new PDF'
+                            ? 'Pick exact pages you want in your new PDF'
                             : '$_splitTotalPages pages total • Tap to change',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
@@ -412,43 +465,112 @@ class _MergeSplitScreenState extends State<MergeSplitScreen> {
             ),
           ),
           if (_splitFile != null && _splitTotalPages > 0) ...[
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
+            // Quick Select Presets + Custom Input
+            Row(
+              children: [
+                Text(
+                  'Select Pages (${_selectedPages.length}/$_splitTotalPages)',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                const Spacer(),
+                _presetBtn('All', () {
+                  setState(() {
+                    _selectedPages
+                      ..clear()
+                      ..addAll([for (var i = 1; i <= _splitTotalPages; i++) i]);
+                    _syncTextFromSelection();
+                  });
+                }),
+                _presetBtn('Odd', () {
+                  setState(() {
+                    _selectedPages
+                      ..clear()
+                      ..addAll([for (var i = 1; i <= _splitTotalPages; i += 2) i]);
+                    _syncTextFromSelection();
+                  });
+                }),
+                _presetBtn('Even', () {
+                  setState(() {
+                    _selectedPages
+                      ..clear()
+                      ..addAll([for (var i = 2; i <= _splitTotalPages; i += 2) i]);
+                    _syncTextFromSelection();
+                  });
+                }),
+                _presetBtn('Clear', () {
+                  setState(() {
+                    _selectedPages.clear();
+                    _syncTextFromSelection();
+                  });
+                }),
+              ],
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _customRangeCtrl,
+              onChanged: _applyCustomRangeText,
+              decoration: InputDecoration(
+                labelText: 'Pages (e.g. 1, 3, 5-8)',
+                isDense: true,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+            const SizedBox(height: 12),
+            // Interactive Page Grid (tap any pages you want!)
             Container(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-                borderRadius: BorderRadius.circular(18),
+                borderRadius: BorderRadius.circular(16),
                 border: Border.all(
                   color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
                 ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Extract Pages: ${_splitRange.start.round()} to ${_splitRange.end.round()}',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '${(_splitRange.end.round() - _splitRange.start.round() + 1)} page(s) will be saved to a new PDF.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  if (_splitTotalPages > 1) ...[
-                    const SizedBox(height: 12),
-                    RangeSlider(
-                      values: _splitRange,
-                      min: 1,
-                      max: _splitTotalPages.toDouble(),
-                      divisions: _splitTotalPages - 1,
-                      labels: RangeLabels(
-                        'P${_splitRange.start.round()}',
-                        'P${_splitRange.end.round()}',
+              child: GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 5,
+                  mainAxisSpacing: 8,
+                  crossAxisSpacing: 8,
+                  childAspectRatio: 1.15,
+                ),
+                itemCount: _splitTotalPages,
+                itemBuilder: (_, idx) {
+                  final pageNum = idx + 1;
+                  final selected = _selectedPages.contains(pageNum);
+                  return GestureDetector(
+                    onTap: () => _togglePage(pageNum),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      curve: Curves.easeOutCubic,
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? (isDark ? AppColors.accentTeal : AppColors.primaryIndigo)
+                            : (isDark ? AppColors.darkBg : AppColors.lightSurfaceElevated),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: selected
+                              ? (isDark ? AppColors.accentTeal : AppColors.primaryIndigo)
+                              : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                        ),
                       ),
-                      onChanged: (v) => setState(() => _splitRange = v),
+                      child: Center(
+                        child: Text(
+                          '$pageNum',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                            color: selected
+                                ? (isDark ? Colors.black : Colors.white)
+                                : (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
+                          ),
+                        ),
+                      ),
                     ),
-                  ],
-                ],
+                  );
+                },
               ),
             ),
             const SizedBox(height: 16),
@@ -462,14 +584,37 @@ class _MergeSplitScreenState extends State<MergeSplitScreen> {
             ),
             const SizedBox(height: 20),
             TactilePrimaryButton(
-              label: 'Extract Pages & Save',
+              label: _selectedPages.isEmpty
+                  ? 'Select Pages Above'
+                  : 'Create New PDF (${_selectedPages.length} Page${_selectedPages.length > 1 ? 's' : ''})',
               icon: Icons.call_split_rounded,
               isLoading: _splitting,
-              loadingText: 'Extracting Pages...',
-              onPressed: _runSplit,
+              loadingText: 'Creating New PDF...',
+              onPressed: _selectedPages.isEmpty ? null : _runSplit,
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _presetBtn(String label, VoidCallback onTap) {
+    return InkWell(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+        child: Text(
+          label,
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: AppColors.accentTeal,
+          ),
+        ),
       ),
     );
   }

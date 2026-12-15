@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/theme_controller.dart';
-import 'features/dashboard/dashboard_screen.dart';
+import 'features/home/main_shell.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -43,7 +43,7 @@ class DocuKitApp extends StatelessWidget {
           themeMode: mode,
           theme: AppTheme.lightTheme(),
           darkTheme: AppTheme.darkTheme(),
-          home: DashboardScreen(themeController: themeController),
+          home: MainShell(themeController: themeController),
         );
       },
     );
