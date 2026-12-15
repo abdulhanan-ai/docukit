@@ -101,9 +101,9 @@ class MainActivity : FlutterActivity() {
 
         return try {
             val fileName = resolveFileName(uri, intent.type)
-            val cacheDir = File(cacheDir, "opened_docs")
-            if (!cacheDir.exists()) cacheDir.mkdirs()
-            val outFile = File(cacheDir, fileName)
+            val docsCacheDir = File(applicationContext.cacheDir, "opened_docs")
+            if (!docsCacheDir.exists()) docsCacheDir.mkdirs()
+            val outFile = File(docsCacheDir, fileName)
             contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(outFile).use { output ->
                     input.copyTo(output)
