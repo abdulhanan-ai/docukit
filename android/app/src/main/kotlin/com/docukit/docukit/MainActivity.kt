@@ -86,14 +86,14 @@ class MainActivity : FlutterActivity() {
 
     private fun extractAndCacheFile(intent: Intent?): String? {
         if (intent == null) return null
-        val uri: Uri? = when (intent.action) {
+        val uri: Uri = when (intent.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
                 } else {
                     @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                    intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
                 }
             }
             else -> null
