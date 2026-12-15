@@ -8,6 +8,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -39,3 +41,11 @@ jobs:
         with:
           name: DocuKit-v2.2-arm64-apk
           path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+
+      - name: Publish APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "DocuKit-v$VERSION.apk"
+          gh release create "v$VERSION" "DocuKit-v$VERSION.apk" --title "DocuKit v$VERSION" --notes "DocuKit v$VERSION — offline Android document & PDF toolkit. Download the APK below and install it on your phone. Scan to PDF, compress, view, merge, split and password-protect PDFs, all offline." || gh release upload "v$VERSION" "DocuKit-v$VERSION.apk" --clobber
