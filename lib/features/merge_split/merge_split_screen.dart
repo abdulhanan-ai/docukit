@@ -4,9 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
-import 'package:printing/printing.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/animated_widgets.dart';
+import '../../services/native_pdf_service.dart';
 import '../../services/pdf_service.dart';
 import '../../services/storage_service.dart';
 import '../pdf_viewer/pdf_viewer_screen.dart';
@@ -26,12 +26,13 @@ class _MergeSplitScreenState extends State<MergeSplitScreen> {
   final TextEditingController _mergeNameCtrl = TextEditingController();
   bool _merging = false;
 
-  // Visual Thumbnail PDF Splitter state (shows actual page previews + top-right tick checkbox!)
+  // Visual Thumbnail PDF Splitter state (native PdfRenderer + LRU cache for 200+ page PDFs!)
+  static const int _maxCachedThumbs = 30;
   File? _splitFile;
-  Uint8List? _splitBytes;
   int _splitTotalPages = 0;
   final Set<int> _selectedPages = {};
   final Map<int, Uint8List> _thumbCache = {};
+  final List<int> _thumbOrder = [];
   final Set<int> _loadingThumbs = {};
   final TextEditingController _splitNameCtrl = TextEditingController();
   bool _splitting = false;
@@ -48,6 +49,7 @@ class _MergeSplitScreenState extends State<MergeSplitScreen> {
   void dispose() {
     _mergeNameCtrl.dispose();
     _splitNameCtrl.dispose();
+    NativePdfService.closePdf();
     super.dispose();
   }
 
@@ -101,15 +103,14 @@ class _MergeSplitScreenState extends State<MergeSplitScreen> {
       );
       if (picked == null || picked.path == null) return;
       final file = File(picked.path!);
-      final bytes = await file.readAsBytes();
-      final pages = await PdfService.getPageCount(file);
+      final pages = await NativePdfService.getPageCount(file);
       if (!mounted) return;
       setState(() {
         _splitFile = file;
-        _splitBytes = bytes;
         _splitTotalPages = pages;
         _selectedPages.clear();
         _thumbCache.clear();
+        _thumbOrder.clear();
         _loadingThumbs.clear();
         _splitNameCtrl.text = '${p.basenameWithoutExtension(file.path)}_split';
       });
@@ -119,7 +120,8 @@ class _MergeSplitScreenState extends State<MergeSplitScreen> {
   }
 
   Future<void> _ensureThumbnail(int pageIndex) async {
-    if (_splitBytes == null ||
+    final file = _splitFile;
+    if (file == null ||
         _thumbCache.containsKey(pageIndex) ||
         _loadingThumbs.contains(pageIndex) ||
         pageIndex < 0 ||
@@ -128,19 +130,25 @@ class _MergeSplitScreenState extends State<MergeSplitScreen> {
     }
     _loadingThumbs.add(pageIndex);
     try {
-      await for (final page in Printing.raster(
-        _splitBytes!,
-        pages: [pageIndex],
-        dpi: 48,
-      )) {
-        final png = await page.toPng();
-        if (mounted) {
-          setState(() => _thumbCache[pageIndex] = png);
-        }
-        break;
+      final thumbBytes = await NativePdfService.renderPage(
+        file: file,
+        pageIndex: pageIndex,
+        targetWidth: 360,
+        quality: 75,
+      );
+      if (mounted && thumbBytes != null) {
+        setState(() {
+          _thumbCache[pageIndex] = thumbBytes;
+          _thumbOrder.remove(pageIndex);
+          _thumbOrder.add(pageIndex);
+          while (_thumbOrder.length > _maxCachedThumbs) {
+            final evict = _thumbOrder.removeAt(0);
+            _thumbCache.remove(evict);
+          }
+        });
       }
     } catch (_) {
-      // Ignore individual thumb failure
+      // Ignore single thumbnail error
     } finally {
       _loadingThumbs.remove(pageIndex);
     }

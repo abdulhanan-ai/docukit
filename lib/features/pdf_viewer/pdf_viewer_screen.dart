@@ -3,9 +3,9 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
-import 'package:printing/printing.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/animated_widgets.dart';
+import '../../services/native_pdf_service.dart';
 import '../../services/pdf_service.dart';
 import '../../services/storage_service.dart';
 
@@ -20,12 +20,14 @@ class PdfViewerScreen extends StatefulWidget {
 
 class _PdfViewerScreenState extends State<PdfViewerScreen> {
   File? _pdfFile;
-  Uint8List? _pdfBytes;
   int _pageCount = 0;
   bool _loadingMeta = false;
   String? _error;
 
+  // LRU Page Cache (max 14 pages in RAM so 500-page PDFs stay ultra-fast & low memory!)
+  static const int _maxCachedPages = 14;
   final Map<int, Uint8List> _pageCache = {};
+  final List<int> _cacheOrder = [];
   final Set<int> _loadingPages = {};
   final ScrollController _scrollController = ScrollController();
   int _visiblePage = 1;
@@ -51,6 +53,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
   void dispose() {
     _scrollController.removeListener(_updateVisiblePage);
     _scrollController.dispose();
+    NativePdfService.closePdf();
     super.dispose();
   }
 
@@ -83,9 +86,9 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
   Future<void> _loadPdf(File file) async {
     setState(() {
       _pdfFile = file;
-      _pdfBytes = null;
       _pageCount = 0;
       _pageCache.clear();
+      _cacheOrder.clear();
       _loadingPages.clear();
       _pageStrokes.clear();
       _undoPageOrder.clear();
@@ -96,11 +99,16 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     });
 
     try {
-      final bytes = await file.readAsBytes();
-      final count = await PdfService.getPageCount(file);
+      final count = await NativePdfService.getPageCount(file);
       if (!mounted) return;
+      if (count <= 0) {
+        setState(() {
+          _loadingMeta = false;
+          _error = 'This PDF has no readable pages.';
+        });
+        return;
+      }
       setState(() {
-        _pdfBytes = bytes;
         _pageCount = count;
         _loadingMeta = false;
       });
@@ -115,7 +123,8 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
   }
 
   Future<void> _ensurePageRendered(int pageIndex) async {
-    if (_pdfBytes == null ||
+    final file = _pdfFile;
+    if (file == null ||
         _pageCache.containsKey(pageIndex) ||
         _loadingPages.contains(pageIndex) ||
         pageIndex < 0 ||
@@ -125,19 +134,25 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
 
     _loadingPages.add(pageIndex);
     try {
-      await for (final page in Printing.raster(
-        _pdfBytes!,
-        pages: [pageIndex],
-        dpi: 115,
-      )) {
-        final png = await page.toPng();
-        if (mounted) {
-          setState(() => _pageCache[pageIndex] = png);
-        }
-        break;
+      final jpgBytes = await NativePdfService.renderPage(
+        file: file,
+        pageIndex: pageIndex,
+        targetWidth: 1120,
+        quality: 86,
+      );
+      if (mounted && jpgBytes != null) {
+        setState(() {
+          _pageCache[pageIndex] = jpgBytes;
+          _cacheOrder.remove(pageIndex);
+          _cacheOrder.add(pageIndex);
+          while (_cacheOrder.length > _maxCachedPages) {
+            final evict = _cacheOrder.removeAt(0);
+            _pageCache.remove(evict);
+          }
+        });
       }
     } catch (_) {
-      // Ignore single page error
+      // Ignore single page failure
     } finally {
       _loadingPages.remove(pageIndex);
     }

@@ -3,13 +3,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import '../../core/theme/app_theme.dart';
 import '../../services/storage_service.dart';
 
-/// 100% Offline High-Fidelity Visual DOCX & PPTX Viewer powered by bundled
-/// docx-preview & pptx-preview inside Android WebView (preserves original layout,
-/// fonts, colors, tables, backgrounds, shapes & images as-is) + Markup Highlighter.
+/// 100% Offline High-Fidelity Visual DOCX & PPTX Viewer using local file-based WebView loading
+/// (NO loadHtmlString 2 MB IPC limit — handles large 50+ slide PPTX & 100-page DOCX smoothly!).
 class OfficeViewerScreen extends StatefulWidget {
   final File file;
 
@@ -26,7 +26,7 @@ class _OfficeViewerScreenState extends State<OfficeViewerScreen> {
 
   // Markup / Highlight overlay state
   bool _markupMode = false;
-  Color _markupColor = const Color(0x80FACC15); // Yellow highlighter
+  Color _markupColor = const Color(0x80FACC15);
   double _strokeWidth = 14.0;
   final List<_MarkupStroke> _strokes = [];
   _MarkupStroke? _activeStroke;
@@ -42,7 +42,7 @@ class _OfficeViewerScreenState extends State<OfficeViewerScreen> {
   Future<void> _initViewer() async {
     _webController = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(const Color(0xFFE5E7EB))
+      ..setBackgroundColor(_isPptx ? const Color(0xFF111827) : const Color(0xFFE5E7EB))
       ..addJavaScriptChannel(
         'DocuKitBridge',
         onMessageReceived: (msg) {
@@ -59,13 +59,31 @@ class _OfficeViewerScreenState extends State<OfficeViewerScreen> {
       );
 
     try {
-      final bytes = await widget.file.readAsBytes();
-      final base64Data = base64Encode(bytes);
-      final html = _isPptx
-          ? await _buildPptxHtml(base64Data)
-          : await _buildDocxHtml(base64Data);
+      final tempDir = await getTemporaryDirectory();
+      final workDir = Directory(p.join(tempDir.path, 'docukit_office_viewer'));
+      if (!await workDir.exists()) {
+        await workDir.create(recursive: true);
+      }
 
-      await _webController.loadHtmlString(html);
+      // Copy bundled JS engines once to local cache directory
+      await _ensureAssetCopied(workDir, 'jszip.min.js');
+      await _ensureAssetCopied(workDir, 'docx-preview.min.js');
+      await _ensureAssetCopied(workDir, 'pptx-preview.umd.js');
+
+      // Stream file bytes into a local JS file so WebView loadFile() has ZERO size limit!
+      final bytes = await widget.file.readAsBytes();
+      final b64 = base64Encode(bytes);
+      final dataJsFile = File(p.join(workDir.path, 'doc_data.js'));
+      await dataJsFile.writeAsString('window.__DOC_B64 = "$b64";', flush: true);
+
+      // Write clean viewer HTML referencing local JS files
+      final htmlFile = File(p.join(workDir.path, 'viewer.html'));
+      await htmlFile.writeAsString(
+        _isPptx ? _pptxViewerHtml() : _docxViewerHtml(),
+        flush: true,
+      );
+
+      await _webController.loadFile(htmlFile.path);
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -76,10 +94,17 @@ class _OfficeViewerScreenState extends State<OfficeViewerScreen> {
     }
   }
 
-  Future<String> _buildDocxHtml(String base64Data) async {
-    final jszipJs = await rootBundle.loadString('assets/office/jszip.min.js');
-    final docxJs = await rootBundle.loadString('assets/office/docx-preview.min.js');
+  Future<void> _ensureAssetCopied(Directory dir, String fileName) async {
+    final target = File(p.join(dir.path, fileName));
+    if (await target.exists() && await target.length() > 1000) return;
+    final data = await rootBundle.load('assets/office/$fileName');
+    await target.writeAsBytes(
+      data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+      flush: true,
+    );
+  }
 
+  String _docxViewerHtml() {
     return '''
 <!DOCTYPE html>
 <html>
@@ -97,11 +122,11 @@ class _OfficeViewerScreenState extends State<OfficeViewerScreen> {
   }
   #container {
     width: 100%;
-    padding: 8px 0 32px 0;
+    padding: 8px 0 36px 0;
   }
   .docx-wrapper {
     background: #E5E7EB !important;
-    padding: 10px 0 !important;
+    padding: 8px 0 !important;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -118,19 +143,22 @@ class _OfficeViewerScreenState extends State<OfficeViewerScreen> {
     margin: 0 !important;
   }
 </style>
-<script>$jszipJs</script>
-<script>$docxJs</script>
+<script src="jszip.min.js"></script>
+<script src="docx-preview.min.js"></script>
+<script src="doc_data.js"></script>
 </head>
 <body>
   <div id="container"></div>
   <script>
     (async function() {
       try {
-        const b64 = "$base64Data";
+        const b64 = window.__DOC_B64 || "";
         const binary = atob(b64);
         const len = binary.length;
         const bytes = new Uint8Array(len);
         for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
+        window.__DOC_B64 = null;
+
         const container = document.getElementById('container');
         await window.docx.renderAsync(bytes.buffer, container, null, {
           className: "docx",
@@ -140,7 +168,7 @@ class _OfficeViewerScreenState extends State<OfficeViewerScreen> {
           breakPages: true,
           useBase64URL: true
         });
-        // Scale each full-width A4 page proportionally to fit phone width cleanly (like a PDF!)
+
         const sections = Array.from(container.querySelectorAll('section.docx'));
         const vw = Math.max(window.innerWidth - 16, 300);
         sections.forEach(sec => {
@@ -169,9 +197,7 @@ class _OfficeViewerScreenState extends State<OfficeViewerScreen> {
 ''';
   }
 
-  Future<String> _buildPptxHtml(String base64Data) async {
-    final pptxJs = await rootBundle.loadString('assets/office/pptx-preview.umd.js');
-
+  String _pptxViewerHtml() {
     return '''
 <!DOCTYPE html>
 <html>
@@ -209,18 +235,20 @@ class _OfficeViewerScreenState extends State<OfficeViewerScreen> {
     box-shadow: 0 6px 20px rgba(0,0,0,0.4);
   }
 </style>
-<script>$pptxJs</script>
+<script src="pptx-preview.umd.js"></script>
+<script src="doc_data.js"></script>
 </head>
 <body>
   <div id="pptx-root"></div>
   <script>
     (async function() {
       try {
-        const b64 = "$base64Data";
+        const b64 = window.__DOC_B64 || "";
         const binary = atob(b64);
         const len = binary.length;
         const bytes = new Uint8Array(len);
         for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
+        window.__DOC_B64 = null;
 
         const vw = Math.max(window.innerWidth - 16, 300);
         const vh = Math.round(vw * 9 / 16);
@@ -285,7 +313,6 @@ class _OfficeViewerScreenState extends State<OfficeViewerScreen> {
                     )
                   else
                     WebViewWidget(controller: _webController),
-                  // Markup / Highlighter Drawing Overlay
                   if (_strokes.isNotEmpty || _markupMode)
                     Positioned.fill(
                       child: IgnorePointer(
@@ -322,7 +349,7 @@ class _OfficeViewerScreenState extends State<OfficeViewerScreen> {
                           children: [
                             CircularProgressIndicator(strokeWidth: 2.5),
                             SizedBox(height: 12),
-                            Text('Rendering original layout...'),
+                            Text('Rendering document...'),
                           ],
                         ),
                       ),
@@ -348,27 +375,23 @@ class _OfficeViewerScreenState extends State<OfficeViewerScreen> {
       ),
       child: Row(
         children: [
-          _colorDot(const Color(0x80FACC15), 16.0), // Yellow Highlighter
+          _colorDot(const Color(0x80FACC15), 16.0),
           const SizedBox(width: 8),
-          _colorDot(const Color(0x804ADE80), 16.0), // Green Highlighter
+          _colorDot(const Color(0x804ADE80), 16.0),
           const SizedBox(width: 8),
-          _colorDot(const Color(0xFFE11D48), 4.0),  // Red Pen
+          _colorDot(const Color(0xFFE11D48), 4.0),
           const SizedBox(width: 8),
-          _colorDot(const Color(0xFF2563EB), 4.0),  // Blue Pen
+          _colorDot(const Color(0xFF2563EB), 4.0),
           const Spacer(),
           IconButton(
             tooltip: 'Undo',
             icon: const Icon(Icons.undo_rounded, size: 20),
-            onPressed: _strokes.isEmpty
-                ? null
-                : () => setState(() => _strokes.removeLast()),
+            onPressed: _strokes.isEmpty ? null : () => setState(() => _strokes.removeLast()),
           ),
           IconButton(
             tooltip: 'Clear Marks',
             icon: const Icon(Icons.delete_outline_rounded, size: 20, color: AppColors.accentRose),
-            onPressed: _strokes.isEmpty
-                ? null
-                : () => setState(() => _strokes.clear()),
+            onPressed: _strokes.isEmpty ? null : () => setState(() => _strokes.clear()),
           ),
         ],
       ),

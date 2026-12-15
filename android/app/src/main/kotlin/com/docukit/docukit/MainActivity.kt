@@ -2,28 +2,50 @@ package com.docukit.docukit
 
 import android.content.ContentValues
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private val downloadsChannelName = "com.docukit.docukit/downloads"
     private val intentChannelName = "com.docukit.docukit/intent"
+    private val pdfChannelName = "com.docukit.docukit/pdf"
 
     private var intentChannel: MethodChannel? = null
     private var pendingOpenedFilePath: String? = null
 
+    private val pdfExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var activePdfPath: String? = null
+    private var activePfd: ParcelFileDescriptor? = null
+    private var activeRenderer: PdfRenderer? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleIncomingIntent(intent)
+    }
+
+    override fun onDestroy() {
+        closeActivePdf()
+        pdfExecutor.shutdown()
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -42,6 +64,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
+        // 1. Public Downloads/DocuKit saver
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, downloadsChannelName)
             .setMethodCallHandler { call, result ->
                 if (call.method == "saveToDownloads") {
@@ -65,6 +88,7 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
+        // 2. Incoming Open-With intent channel
         intentChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, intentChannelName)
         intentChannel?.setMethodCallHandler { call, result ->
             if (call.method == "getInitialFile") {
@@ -75,6 +99,104 @@ class MainActivity : FlutterActivity() {
                 result.notImplemented()
             }
         }
+
+        // 3. Native C++ Android PdfRenderer channel (fast, low-RAM, handles 500+ page PDFs)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, pdfChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getPageCount" -> {
+                        val filePath = call.argument<String>("filePath")
+                        if (filePath.isNullOrBlank()) {
+                            result.error("INVALID_ARGS", "Missing filePath", null)
+                            return@setMethodCallHandler
+                        }
+                        pdfExecutor.execute {
+                            try {
+                                val renderer = openOrReusePdf(filePath)
+                                val count = renderer.pageCount
+                                mainHandler.post { result.success(count) }
+                            } catch (e: Exception) {
+                                mainHandler.post { result.error("PDF_OPEN_ERROR", e.message, null) }
+                            }
+                        }
+                    }
+
+                    "renderPage" -> {
+                        val filePath = call.argument<String>("filePath")
+                        val pageIndex = call.argument<Int>("pageIndex") ?: 0
+                        val targetWidth = call.argument<Int>("targetWidth") ?: 1080
+                        val jpegQuality = call.argument<Int>("quality") ?: 85
+
+                        if (filePath.isNullOrBlank()) {
+                            result.error("INVALID_ARGS", "Missing filePath", null)
+                            return@setMethodCallHandler
+                        }
+                        pdfExecutor.execute {
+                            try {
+                                val renderer = openOrReusePdf(filePath)
+                                if (pageIndex < 0 || pageIndex >= renderer.pageCount) {
+                                    mainHandler.post { result.error("OUT_OF_RANGE", "Invalid page index", null) }
+                                    return@execute
+                                }
+                                val page = renderer.openPage(pageIndex)
+                                val safeW = targetWidth.coerceIn(180, 1600)
+                                val aspect = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
+                                val safeH = (safeW * aspect).toInt().coerceIn(180, 2600)
+
+                                val bitmap = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
+                                val canvas = Canvas(bitmap)
+                                canvas.drawColor(Color.WHITE)
+                                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                page.close()
+
+                                val baos = ByteArrayOutputStream()
+                                bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, baos)
+                                bitmap.recycle()
+                                val outBytes = baos.toByteArray()
+
+                                mainHandler.post { result.success(outBytes) }
+                            } catch (e: Exception) {
+                                mainHandler.post { result.error("PDF_RENDER_ERROR", e.message, null) }
+                            }
+                        }
+                    }
+
+                    "closePdf" -> {
+                        pdfExecutor.execute {
+                            closeActivePdf()
+                            mainHandler.post { result.success(true) }
+                        }
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun openOrReusePdf(filePath: String): PdfRenderer {
+        if (activePdfPath == filePath && activeRenderer != null) {
+            return activeRenderer!!
+        }
+        closeActivePdf()
+        val file = File(filePath)
+        val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        val renderer = PdfRenderer(pfd)
+        activePdfPath = filePath
+        activePfd = pfd
+        activeRenderer = renderer
+        return renderer
+    }
+
+    private fun closeActivePdf() {
+        try {
+            activeRenderer?.close()
+        } catch (_: Exception) {}
+        try {
+            activePfd?.close()
+        } catch (_: Exception) {}
+        activeRenderer = null
+        activePfd = null
+        activePdfPath = null
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
