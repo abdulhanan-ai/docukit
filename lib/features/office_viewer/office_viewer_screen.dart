@@ -1,11 +1,15 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import 'package:webview_flutter/webview_flutter.dart';
 import '../../core/theme/app_theme.dart';
-import '../../services/office_service.dart';
 import '../../services/storage_service.dart';
 
+/// 100% Offline High-Fidelity Visual DOCX & PPTX Viewer powered by bundled
+/// docx-preview & pptx-preview inside Android WebView (preserves original layout,
+/// fonts, colors, tables, backgrounds, shapes & images as-is) + Markup Highlighter.
 class OfficeViewerScreen extends StatefulWidget {
   final File file;
 
@@ -16,316 +20,405 @@ class OfficeViewerScreen extends StatefulWidget {
 }
 
 class _OfficeViewerScreenState extends State<OfficeViewerScreen> {
+  late final WebViewController _webController;
   bool _loading = true;
-  bool _exporting = false;
   String? _error;
 
-  bool get _isPptx => p.extension(widget.file.path).toLowerCase() == '.pptx';
+  // Markup / Highlight overlay state
+  bool _markupMode = false;
+  Color _markupColor = const Color(0x80FACC15); // Yellow highlighter
+  double _strokeWidth = 14.0;
+  final List<_MarkupStroke> _strokes = [];
+  _MarkupStroke? _activeStroke;
 
-  List<DocxBlock> _docxBlocks = [];
-  List<PptxSlide> _pptxSlides = [];
-  double _fontScale = 1.0;
+  bool get _isPptx => p.extension(widget.file.path).toLowerCase() == '.pptx';
 
   @override
   void initState() {
     super.initState();
-    _loadFile();
+    _initViewer();
   }
 
-  Future<void> _loadFile() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _initViewer() async {
+    _webController = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(const Color(0xFFE5E7EB))
+      ..addJavaScriptChannel(
+        'DocuKitBridge',
+        onMessageReceived: (msg) {
+          if (!mounted) return;
+          if (msg.message == 'RENDERED') {
+            setState(() => _loading = false);
+          } else if (msg.message.startsWith('ERROR:')) {
+            setState(() {
+              _loading = false;
+              _error = msg.message.substring(6);
+            });
+          }
+        },
+      );
 
     try {
-      if (_isPptx) {
-        final slides = await OfficeService.parsePptx(widget.file);
-        if (!mounted) return;
-        setState(() {
-          _pptxSlides = slides;
-          _loading = false;
-        });
-      } else {
-        final blocks = await OfficeService.parseDocx(widget.file);
-        if (!mounted) return;
-        setState(() {
-          _docxBlocks = blocks;
-          _loading = false;
-        });
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error = 'Unable to open file: $e';
-      });
-    }
-  }
+      final bytes = await widget.file.readAsBytes();
+      final base64Data = base64Encode(bytes);
+      final html = _isPptx
+          ? await _buildPptxHtml(base64Data)
+          : await _buildDocxHtml(base64Data);
 
-  Future<void> _exportToPdf() async {
-    setState(() => _exporting = true);
-    try {
-      final base = p.basenameWithoutExtension(widget.file.path);
-      final bytes = _isPptx
-          ? await OfficeService.exportPptxToPdf(_pptxSlides)
-          : await OfficeService.exportDocxToPdf(base, _docxBlocks);
-
-      final saved = await StorageService.saveBytes(
-        bytes: bytes,
-        baseName: base,
-        extension: '.pdf',
-      );
-      if (!mounted) return;
-      setState(() => _exporting = false);
-      HapticFeedback.heavyImpact();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('PDF saved to Downloads/DocuKit (${p.basename(saved.path)})'),
-          action: SnackBarAction(
-            label: 'Share',
-            onPressed: () => StorageService.shareFile(saved),
-          ),
-        ),
-      );
+      await _webController.loadHtmlString(html);
     } catch (e) {
       if (mounted) {
-        setState(() => _exporting = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Export failed: $e')),
-        );
+        setState(() {
+          _loading = false;
+          _error = 'Failed to load document: $e';
+        });
       }
     }
+  }
+
+  Future<String> _buildDocxHtml(String base64Data) async {
+    final jszipJs = await rootBundle.loadString('assets/office/jszip.min.js');
+    final docxJs = await rootBundle.loadString('assets/office/docx-preview.min.js');
+
+    return '''
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=4.0, user-scalable=yes" />
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #E5E7EB;
+    width: 100%;
+    overflow-x: auto;
+  }
+  #container {
+    width: 100%;
+    padding: 8px 0 32px 0;
+  }
+  .docx-wrapper {
+    background: #E5E7EB !important;
+    padding: 8px 6px !important;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .docx-wrapper > section.docx {
+    box-shadow: 0 4px 16px rgba(0,0,0,0.16) !important;
+    margin-bottom: 14px !important;
+    max-width: 100% !important;
+  }
+</style>
+<script>$jszipJs</script>
+<script>$docxJs</script>
+</head>
+<body>
+  <div id="container"></div>
+  <script>
+    (async function() {
+      try {
+        const b64 = "$base64Data";
+        const binary = atob(b64);
+        const len = binary.length;
+        const bytes = new Uint8Array(len);
+        for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
+        const container = document.getElementById('container');
+        await window.docx.renderAsync(bytes.buffer, container, null, {
+          className: "docx",
+          inWrapper: true,
+          ignoreWidth: false,
+          ignoreHeight: false,
+          breakPages: true,
+          useBase64URL: true
+        });
+        // Auto-fit wide A4 pages cleanly to mobile viewport width
+        const sections = container.querySelectorAll('section.docx');
+        const vw = window.innerWidth - 16;
+        sections.forEach(sec => {
+          const sw = sec.offsetWidth;
+          if (sw > vw && vw > 0) {
+            const scale = vw / sw;
+            sec.style.zoom = scale;
+          }
+        });
+        DocuKitBridge.postMessage('RENDERED');
+      } catch (err) {
+        DocuKitBridge.postMessage('ERROR:' + (err && err.message ? err.message : String(err)));
+      }
+    })();
+  </script>
+</body>
+</html>
+''';
+  }
+
+  Future<String> _buildPptxHtml(String base64Data) async {
+    final pptxJs = await rootBundle.loadString('assets/office/pptx-preview.umd.js');
+
+    return '''
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=4.0, user-scalable=yes" />
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #111827;
+    width: 100%;
+    min-height: 100vh;
+  }
+  #pptx-root {
+    width: 100%;
+    padding: 12px 8px 36px 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+  }
+  .pptx-preview-wrapper {
+    background: transparent !important;
+    padding: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .pptx-preview-slide-wrapper {
+    margin: 0 auto 14px auto !important;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.4);
+  }
+</style>
+<script>$pptxJs</script>
+</head>
+<body>
+  <div id="pptx-root"></div>
+  <script>
+    (async function() {
+      try {
+        const b64 = "$base64Data";
+        const binary = atob(b64);
+        const len = binary.length;
+        const bytes = new Uint8Array(len);
+        for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
+
+        const vw = Math.max(window.innerWidth - 16, 300);
+        const vh = Math.round(vw * 9 / 16);
+        const root = document.getElementById('pptx-root');
+
+        const previewer = window.pptxPreview.init(root, {
+          width: vw,
+          height: vh,
+          mode: 'list'
+        });
+        await previewer.preview(bytes.buffer);
+        DocuKitBridge.postMessage('RENDERED');
+      } catch (err) {
+        DocuKitBridge.postMessage('ERROR:' + (err && err.message ? err.message : String(err)));
+      }
+    })();
+  </script>
+</body>
+</html>
+''';
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final name = p.basename(widget.file.path);
 
     return Scaffold(
       appBar: AppBar(
         title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
-          if (!_loading && _error == null) ...[
-            if (!_isPptx) ...[
-              IconButton(
-                tooltip: 'Smaller Text',
-                icon: const Icon(Icons.text_decrease_rounded, size: 20),
-                onPressed: () => setState(() => _fontScale = (_fontScale - 0.1).clamp(0.8, 1.6)),
-              ),
-              IconButton(
-                tooltip: 'Larger Text',
-                icon: const Icon(Icons.text_increase_rounded, size: 20),
-                onPressed: () => setState(() => _fontScale = (_fontScale + 0.1).clamp(0.8, 1.6)),
-              ),
-            ],
-            IconButton(
-              tooltip: 'Export as PDF',
-              icon: _exporting
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.picture_as_pdf_outlined),
-              onPressed: _exporting ? null : _exportToPdf,
+          IconButton(
+            tooltip: _markupMode ? 'Done Marking' : 'Highlight / Mark',
+            icon: Icon(
+              _markupMode ? Icons.check_circle_rounded : Icons.edit_note_rounded,
+              color: _markupMode ? AppColors.accentTeal : null,
             ),
-            IconButton(
-              tooltip: 'Share',
-              icon: const Icon(Icons.share_rounded),
-              onPressed: () => StorageService.shareFile(widget.file),
-            ),
-          ],
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              setState(() => _markupMode = !_markupMode);
+            },
+          ),
+          IconButton(
+            tooltip: 'Share',
+            icon: const Icon(Icons.share_rounded),
+            onPressed: () => StorageService.shareFile(widget.file),
+          ),
         ],
       ),
       body: SafeArea(
-        child: _loading
-            ? const Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CircularProgressIndicator(strokeWidth: 2.4),
-                    SizedBox(height: 12),
-                    Text('Rendering document...'),
-                  ],
-                ),
-              )
-            : _error != null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(_error!, textAlign: TextAlign.center),
+        child: Column(
+          children: [
+            if (_markupMode) _buildMarkupToolbar(),
+            Expanded(
+              child: Stack(
+                children: [
+                  if (_error != null)
+                    Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(_error!, textAlign: TextAlign.center),
+                      ),
+                    )
+                  else
+                    WebViewWidget(controller: _webController),
+                  // Markup / Highlighter Drawing Overlay
+                  if (_strokes.isNotEmpty || _markupMode)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        ignoring: !_markupMode,
+                        child: GestureDetector(
+                          onPanStart: (d) {
+                            setState(() {
+                              _activeStroke = _MarkupStroke(
+                                points: [d.localPosition],
+                                color: _markupColor,
+                                width: _strokeWidth,
+                              );
+                              _strokes.add(_activeStroke!);
+                            });
+                          },
+                          onPanUpdate: (d) {
+                            if (_activeStroke == null) return;
+                            setState(() => _activeStroke!.points.add(d.localPosition));
+                          },
+                          onPanEnd: (_) => _activeStroke = null,
+                          child: CustomPaint(
+                            painter: _MarkupPainter(_strokes),
+                            size: Size.infinite,
+                          ),
+                        ),
+                      ),
                     ),
-                  )
-                : _isPptx
-                    ? _buildPptxView(isDark)
-                    : _buildDocxView(isDark),
+                  if (_loading)
+                    Container(
+                      color: Theme.of(context).scaffoldBackgroundColor.withValues(alpha: 0.9),
+                      child: const Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            CircularProgressIndicator(strokeWidth: 2.5),
+                            SizedBox(height: 12),
+                            Text('Rendering original layout...'),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildDocxView(bool isDark) {
-    if (_docxBlocks.isEmpty) {
-      return const Center(child: Text('This document has no readable text.'));
+  Widget _buildMarkupToolbar() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+        border: Border(
+          bottom: BorderSide(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+        ),
+      ),
+      child: Row(
+        children: [
+          _colorDot(const Color(0x80FACC15), 16.0), // Yellow Highlighter
+          const SizedBox(width: 8),
+          _colorDot(const Color(0x804ADE80), 16.0), // Green Highlighter
+          const SizedBox(width: 8),
+          _colorDot(const Color(0xFFE11D48), 4.0),  // Red Pen
+          const SizedBox(width: 8),
+          _colorDot(const Color(0xFF2563EB), 4.0),  // Blue Pen
+          const Spacer(),
+          IconButton(
+            tooltip: 'Undo',
+            icon: const Icon(Icons.undo_rounded, size: 20),
+            onPressed: _strokes.isEmpty
+                ? null
+                : () => setState(() => _strokes.removeLast()),
+          ),
+          IconButton(
+            tooltip: 'Clear Marks',
+            icon: const Icon(Icons.delete_outline_rounded, size: 20, color: AppColors.accentRose),
+            onPressed: _strokes.isEmpty
+                ? null
+                : () => setState(() => _strokes.clear()),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _colorDot(Color color, double width) {
+    final selected = _markupColor == color && _strokeWidth == width;
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        setState(() {
+          _markupColor = color;
+          _strokeWidth = width;
+        });
+      },
+      child: Container(
+        width: 28,
+        height: 28,
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 1.0),
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: selected ? AppColors.accentTeal : Colors.white,
+            width: selected ? 3 : 1.5,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MarkupStroke {
+  final List<Offset> points;
+  final Color color;
+  final double width;
+
+  _MarkupStroke({required this.points, required this.color, required this.width});
+}
+
+class _MarkupPainter extends CustomPainter {
+  final List<_MarkupStroke> strokes;
+
+  _MarkupPainter(this.strokes);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final stroke in strokes) {
+      if (stroke.points.length < 2) continue;
+      final paint = Paint()
+        ..color = stroke.color
+        ..strokeWidth = stroke.width
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..style = PaintingStyle.stroke;
+
+      final path = Path()..moveTo(stroke.points.first.dx, stroke.points.first.dy);
+      for (var i = 1; i < stroke.points.length; i++) {
+        path.lineTo(stroke.points[i].dx, stroke.points[i].dy);
+      }
+      canvas.drawPath(path, paint);
     }
-
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(18, 12, 18, 32),
-      itemCount: _docxBlocks.length,
-      itemBuilder: (_, idx) {
-        final b = _docxBlocks[idx];
-        if (b.imageBytes != null) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Image.memory(b.imageBytes!, fit: BoxFit.contain),
-            ),
-          );
-        }
-        if (b.tableRows != null && b.tableRows!.isNotEmpty) {
-          return SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            child: DataTable(
-              border: TableBorder.all(
-                color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              columns: b.tableRows!.first
-                  .map((h) => DataColumn(
-                        label: Text(
-                          h,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ))
-                  .toList(),
-              rows: b.tableRows!.skip(1).map((row) {
-                final colCount = b.tableRows!.first.length;
-                final padded = List<String>.generate(
-                  colCount,
-                  (i) => i < row.length ? row[i] : '',
-                );
-                return DataRow(
-                  cells: padded.map((c) => DataCell(Text(c))).toList(),
-                );
-              }).toList(),
-            ),
-          );
-        }
-        return Padding(
-          padding: EdgeInsets.only(bottom: b.isHeading ? 12 : 8, top: b.isHeading ? 8 : 0),
-          child: SelectableText(
-            b.isBullet ? '•  ${b.text}' : b.text,
-            style: TextStyle(
-              fontSize: (b.isHeading ? 19.0 : 14.5) * _fontScale,
-              fontWeight: b.isHeading
-                  ? FontWeight.w800
-                  : b.isBold
-                      ? FontWeight.w700
-                      : FontWeight.w400,
-              height: 1.5,
-              color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-            ),
-          ),
-        );
-      },
-    );
   }
 
-  Widget _buildPptxView(bool isDark) {
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 32),
-      itemCount: _pptxSlides.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 16),
-      itemBuilder: (_, idx) {
-        final slide = _pptxSlides[idx];
-        return Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.06),
-                blurRadius: 14,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: AppColors.accentAmber.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      'Slide ${slide.slideNumber} / ${_pptxSlides.length}',
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.accentAmber,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              SelectableText(
-                slide.title,
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                    ),
-              ),
-              if (slide.lines.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Divider(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
-                const SizedBox(height: 8),
-                ...slide.lines.map(
-                  (line) => Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('•  ', style: TextStyle(color: AppColors.accentTeal, fontWeight: FontWeight.bold)),
-                        Expanded(
-                          child: SelectableText(
-                            line,
-                            style: Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.4),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-              if (slide.images.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                ...slide.images.map(
-                  (imgBytes) => Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: Image.memory(imgBytes, fit: BoxFit.contain),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        );
-      },
-    );
-  }
+  @override
+  bool shouldRepaint(covariant _MarkupPainter oldDelegate) => true;
 }

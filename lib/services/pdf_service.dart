@@ -160,4 +160,69 @@ class PdfService {
     document.dispose();
     return result;
   }
+
+  /// Burns normalized (0..1) pen/highlighter strokes directly onto PDF pages and returns a new PDF.
+  static Future<Uint8List> saveAnnotatedPdf({
+    required File sourceFile,
+    required Map<int, List<PdfMarkupStroke>> pageStrokes,
+  }) async {
+    final bytes = await sourceFile.readAsBytes();
+    final document = sf.PdfDocument(inputBytes: bytes);
+
+    for (final entry in pageStrokes.entries) {
+      final pageIndex = entry.key;
+      if (pageIndex < 0 || pageIndex >= document.pages.count) continue;
+      final strokes = entry.value;
+      if (strokes.isEmpty) continue;
+
+      final page = document.pages[pageIndex];
+      final size = page.getClientSize();
+      final graphics = page.graphics;
+
+      for (final stroke in strokes) {
+        if (stroke.normalizedPoints.length < 2) continue;
+        graphics.save();
+        graphics.setTransparency(stroke.opacity);
+        final pen = sf.PdfPen(
+          sf.PdfColor(stroke.r, stroke.g, stroke.b),
+          width: stroke.pdfStrokeWidth,
+        );
+        pen.lineCap = sf.PdfLineCap.round;
+        pen.lineJoin = sf.PdfLineJoin.round;
+
+        for (var i = 0; i < stroke.normalizedPoints.length - 1; i++) {
+          final p1 = stroke.normalizedPoints[i];
+          final p2 = stroke.normalizedPoints[i + 1];
+          graphics.drawLine(
+            pen,
+            Offset(p1.dx * size.width, p1.dy * size.height),
+            Offset(p2.dx * size.width, p2.dy * size.height),
+          );
+        }
+        graphics.restore();
+      }
+    }
+
+    final result = Uint8List.fromList(await document.save());
+    document.dispose();
+    return result;
+  }
+}
+
+class PdfMarkupStroke {
+  final List<Offset> normalizedPoints;
+  final int r;
+  final int g;
+  final int b;
+  final double opacity;
+  final double pdfStrokeWidth;
+
+  const PdfMarkupStroke({
+    required this.normalizedPoints,
+    required this.r,
+    required this.g,
+    required this.b,
+    required this.opacity,
+    required this.pdfStrokeWidth,
+  });
 }

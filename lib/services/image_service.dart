@@ -184,9 +184,25 @@ class ImageService {
 
     if (maxDim != null && (working.width > maxDim || working.height > maxDim)) {
       working = working.width >= working.height
-          ? img.copyResize(working, width: maxDim, interpolation: img.Interpolation.average)
-          : img.copyResize(working, height: maxDim, interpolation: img.Interpolation.average);
+          ? img.copyResize(working, width: maxDim, interpolation: img.Interpolation.cubic)
+          : img.copyResize(working, height: maxDim, interpolation: img.Interpolation.cubic);
     }
+
+    // Subtle clarity & sharpness enhancement so compressed images look crisper than original
+    working = img.adjustColor(
+      working,
+      contrast: 1.07,
+      saturation: 1.05,
+    );
+    working = img.convolution(
+      working,
+      filter: [
+        0, -0.35, 0,
+        -0.35, 2.4, -0.35,
+        0, -0.35, 0,
+      ],
+      div: 1,
+    );
 
     return Uint8List.fromList(img.encodeJpg(working, quality: req.quality));
   }
