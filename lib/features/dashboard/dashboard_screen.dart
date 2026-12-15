@@ -23,8 +23,6 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   List<DocuFile> _recentFiles = [];
   bool _loadingFiles = true;
-  bool _showSearch = false;
-  final TextEditingController _searchController = TextEditingController();
 
   @override
   void initState() {
@@ -32,17 +30,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _loadRecentFiles();
   }
 
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
-
   Future<void> _loadRecentFiles() async {
     setState(() => _loadingFiles = true);
-    final files = await StorageService.listRecentFiles(
-      query: _searchController.text.trim(),
-    );
+    final files = await StorageService.listRecentFiles();
     if (!mounted) return;
     setState(() {
       _recentFiles = files;
@@ -64,59 +54,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _openImagePreview(DocuFile doc) {
-    showDialog(
-      context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: const EdgeInsets.all(16),
-        child: Container(
-          decoration: BoxDecoration(
-            color: Theme.of(context).cardColor,
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: Theme.of(context).dividerColor),
-          ),
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      doc.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.share_rounded, size: 20),
-                    onPressed: () => StorageService.shareFile(doc.file),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded, size: 20),
-                    onPressed: () => Navigator.pop(ctx),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: MediaQuery.of(context).size.height * 0.55,
-                  ),
-                  child: InteractiveViewer(
-                    child: Image.file(doc.file, fit: BoxFit.contain),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                '${doc.formattedSize} • ${doc.formattedDate}',
-                style: Theme.of(context).textTheme.bodySmall,
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (ctx) => Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(
+            backgroundColor: Colors.black,
+            foregroundColor: Colors.white,
+            title: Text(doc.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            actions: [
+              IconButton(
+                icon: const Icon(Icons.share_rounded),
+                onPressed: () => StorageService.shareFile(doc.file),
               ),
             ],
+          ),
+          body: Center(
+            child: InteractiveViewer(
+              minScale: 0.8,
+              maxScale: 4.0,
+              child: Image.file(doc.file, fit: BoxFit.contain),
+            ),
           ),
         ),
       ),
@@ -231,13 +190,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
-  void _showSettingsSheet() async {
+  void _showSettingsSheet() {
     HapticFeedback.lightImpact();
-    final dir = await StorageService.getOutputDirectory();
     final totalBytes = _recentFiles.fold<int>(0, (sum, f) => sum + f.sizeBytes);
-    if (!mounted) return;
-
     final isDark = Theme.of(context).brightness == Brightness.dark;
+
     showModalBottomSheet(
       context: context,
       backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightSurface,
@@ -262,55 +219,95 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               ),
               const SizedBox(height: 18),
-              Row(
-                children: [
-                  const Icon(Icons.verified_user_rounded, color: AppColors.accentTeal),
-                  const SizedBox(width: 10),
-                  Text('DocuKit Privacy & Storage', style: Theme.of(context).textTheme.titleLarge),
-                ],
-              ),
-              const SizedBox(height: 14),
-              _infoRow('Mode', '100% Offline • Zero Internet Permission'),
-              _infoRow('Ads & Trackers', 'None (0% Ads)'),
-              _infoRow('File Processing', 'Non-Destructive (Originals Always Safe)'),
-              _infoRow('Saved Files', '${_recentFiles.length} files (${DocuFile.formatBytes(totalBytes)})'),
-              _infoRow('Output Folder', dir.path),
+              Text('Settings', style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: () {
+              // Dark / Light Mode Toggle
+              Container(
+                decoration: BoxDecoration(
+                  color: isDark ? AppColors.darkBg : AppColors.lightBg,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                  ),
+                ),
+                child: SwitchListTile(
+                  secondary: Icon(
+                    isDark ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
+                    color: isDark ? AppColors.accentTeal : AppColors.primaryIndigo,
+                  ),
+                  title: const Text('Dark Mode', style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text(
+                    isDark ? 'Sleek dark slate theme' : 'Clean light theme',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  value: isDark,
+                  onChanged: (_) {
                     Navigator.pop(ctx);
                     widget.themeController.toggle();
                   },
-                  icon: Icon(isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded),
-                  label: Text(isDark ? 'Switch to Clean Light Mode' : 'Switch to Dark Slate Mode'),
+                ),
+              ),
+              const SizedBox(height: 12),
+              // Clean Storage Info + Clear Recent
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                decoration: BoxDecoration(
+                  color: isDark ? AppColors.darkBg : AppColors.lightBg,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.download_done_rounded, color: AppColors.accentTeal),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Saved in Downloads/DocuKit',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${_recentFiles.length} recent file(s) • ${DocuFile.formatBytes(totalBytes)}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (_recentFiles.isNotEmpty)
+                      TextButton(
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          await StorageService.clearAllFiles();
+                          _loadRecentFiles();
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Cleared recent list')),
+                            );
+                          }
+                        },
+                        child: const Text(
+                          'Clear',
+                          style: TextStyle(color: AppColors.accentRose, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
+              Center(
+                child: Text(
+                  'DocuKit v1.0 • 100% Offline',
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _infoRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 115,
-            child: Text(label, style: Theme.of(context).textTheme.bodySmall),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -360,7 +357,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               child: _recentFiles.isEmpty
                   ? Center(
                       child: Text(
-                        'No documents in DocuKit_Output yet.',
+                        'No documents saved yet.',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     )
@@ -368,7 +365,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       controller: scrollCtrl,
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                       itemCount: _recentFiles.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      separatorBuilder: (_, _) => const SizedBox(height: 10),
                       itemBuilder: (_, i) => _buildRecentTile(_recentFiles[i], closeSheetCtx: ctx),
                     ),
             ),
@@ -411,10 +408,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   sliver: SliverList(
                     delegate: SliverChildListDelegate([
                       _buildTopBar(isDark),
-                      if (_showSearch) ...[
-                        const SizedBox(height: 12),
-                        _buildSearchField(isDark),
-                      ],
                       const SizedBox(height: 18),
                       StaggeredFadeSlide(
                         delayMs: 40,
@@ -446,10 +439,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
       children: [
         // Brand Logo Icon
         Container(
-          width: 34,
-          height: 34,
+          width: 36,
+          height: 36,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(11),
             gradient: const LinearGradient(
               colors: [AppColors.accentTeal, AppColors.vibrantIndigo],
               begin: Alignment.topLeft,
@@ -463,84 +456,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ],
           ),
-          child: const Icon(Icons.layers_rounded, color: Colors.white, size: 19),
+          child: const Icon(Icons.layers_rounded, color: Colors.white, size: 20),
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: 11),
         Text(
           'DocuKit',
           style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                fontSize: 21,
+                fontSize: 22,
                 fontWeight: FontWeight.w800,
                 letterSpacing: -0.4,
               ),
         ),
-        const SizedBox(width: 10),
-        // • Offline Pill Badge
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(
-            color: isDark
-                ? AppColors.darkSurfaceElevated.withValues(alpha: 0.9)
-                : AppColors.lightSurfaceElevated,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 6,
-                height: 6,
-                decoration: const BoxDecoration(
-                  color: AppColors.accentTeal,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                'Offline',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: isDark
-                      ? AppColors.darkTextSecondary
-                      : AppColors.lightTextSecondary,
-                ),
-              ),
-            ],
-          ),
-        ),
         const Spacer(),
-        _topIconBtn(
-          icon: _showSearch ? Icons.close_rounded : Icons.search_rounded,
-          tooltip: 'Search Documents',
-          onTap: () {
-            setState(() {
-              _showSearch = !_showSearch;
-              if (!_showSearch) {
-                _searchController.clear();
-                _loadRecentFiles();
-              }
-            });
-          },
-        ),
-        const SizedBox(width: 4),
-        // Dark/Light Theme Toggle Icon (replaces notification bell)
+        // Dark/Light Theme Toggle
         _topIconBtn(
           icon: isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
-          tooltip: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+          tooltip: isDark ? 'Light Mode' : 'Dark Mode',
           accent: isDark ? AppColors.accentAmber : AppColors.primaryIndigo,
           onTap: () {
             HapticFeedback.lightImpact();
             widget.themeController.toggle();
           },
         ),
-        const SizedBox(width: 4),
+        const SizedBox(width: 6),
+        // Settings
         _topIconBtn(
           icon: Icons.settings_outlined,
-          tooltip: 'Privacy & Storage',
+          tooltip: 'Settings',
           onTap: _showSettingsSheet,
         ),
       ],
@@ -570,40 +512,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         ),
         padding: const EdgeInsets.all(8),
-        minimumSize: const Size(38, 38),
+        minimumSize: const Size(40, 40),
       ),
       icon: Icon(
         icon,
-        size: 19,
+        size: 20,
         color: accent ??
             (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
-      ),
-    );
-  }
-
-  Widget _buildSearchField(bool isDark) {
-    return TextField(
-      controller: _searchController,
-      autofocus: true,
-      onChanged: (_) => _loadRecentFiles(),
-      decoration: InputDecoration(
-        hintText: 'Search DocuKit_Output files...',
-        prefixIcon: const Icon(Icons.search_rounded, size: 20),
-        filled: true,
-        fillColor: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-        contentPadding: const EdgeInsets.symmetric(vertical: 12),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(
-            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-          ),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(
-            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-          ),
-        ),
       ),
     );
   }
@@ -641,7 +556,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
       child: Stack(
         children: [
-          // Subtle scanner grid & glowing beam artwork on the right
           Positioned.fill(
             child: ClipRRect(
               borderRadius: BorderRadius.circular(24),
@@ -682,7 +596,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Scan photos, notes & receipts with B&W filter • Tap to Start',
+                  'Select multiple photos or scan with B&W filter • Tap to Start',
                   style: TextStyle(
                     fontSize: 12.5,
                     color: Colors.white.withValues(alpha: 0.78),
@@ -708,7 +622,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 icon: Icons.compress_rounded,
                 accentColor: AppColors.vibrantIndigo,
                 title: 'Image Compressor',
-                subtitle: '4.2 MB → 650 KB • Save up to 85%',
+                subtitle: 'Reduce size while keeping clarity',
                 onTap: () => _openScreen(const ImageCompressorScreen()),
               ),
             ),
@@ -734,7 +648,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 icon: Icons.picture_as_pdf_rounded,
                 accentColor: AppColors.accentTeal,
                 title: 'PDF Viewer',
-                subtitle: 'Read & zoom PDF documents',
+                subtitle: 'Fast vertical PDF reader & zoom',
                 onTap: () => _openScreen(const PdfViewerScreen()),
               ),
             ),
@@ -744,8 +658,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 isDark: isDark,
                 icon: Icons.lock_outline_rounded,
                 accentColor: AppColors.accentEmerald,
-                title: 'Password Protect',
-                subtitle: 'AES-256 encrypt & lock PDFs',
+                title: 'Lock PDF',
+                subtitle: 'Want to lock a PDF? Set a password',
                 onTap: () => _openScreen(const PasswordProtectScreen()),
               ),
             ),
@@ -765,7 +679,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }) {
     return TactileCard(
       onTap: onTap,
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(20),
         gradient: isDark
@@ -798,8 +712,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-            width: 42,
-            height: 42,
+            width: 40,
+            height: 40,
             decoration: BoxDecoration(
               color: accentColor.withValues(alpha: isDark ? 0.16 : 0.12),
               borderRadius: BorderRadius.circular(12),
@@ -807,23 +721,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 color: accentColor.withValues(alpha: 0.35),
               ),
             ),
-            child: Icon(icon, color: accentColor, size: 22),
+            child: Icon(icon, color: accentColor, size: 21),
           ),
-          const SizedBox(height: 14),
-          Text(
-            title,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          const SizedBox(height: 13),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              title,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+              maxLines: 1,
+            ),
           ),
           const SizedBox(height: 4),
           Text(
             subtitle,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  fontSize: 11.8,
+                  fontSize: 11.6,
                 ),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -896,7 +813,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Scan images to PDF or compress a photo — files saved in DocuKit_Output appear here automatically.',
+                  'Files you create or compress are saved straight to Downloads/DocuKit and appear here.',
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
@@ -908,7 +825,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             itemCount: previewItems.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 10),
+            separatorBuilder: (_, _) => const SizedBox(height: 10),
             itemBuilder: (_, i) => _buildRecentTile(previewItems[i]),
           ),
       ],
@@ -936,7 +853,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
       child: Row(
         children: [
-          // Thumbnail Badge
           Container(
             width: 42,
             height: 46,
@@ -962,7 +878,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 : Image.file(
                     File(doc.file.path),
                     fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => const Icon(
+                    errorBuilder: (_, _, _) => const Icon(
                       Icons.image_rounded,
                       color: AppColors.accentCyan,
                       size: 22,
@@ -985,14 +901,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 const SizedBox(height: 3),
                 Text(
                   '${doc.formattedSize} • ${doc.formattedDate}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontSize: 12,
+                        fontSize: 11.8,
                       ),
                 ),
               ],
             ),
           ),
-          // 1-tap Share Button
           IconButton(
             tooltip: 'Share',
             icon: Icon(
@@ -1027,7 +944,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 }
 
-/// Draws the subtle tech grid + isometric floating page + teal scan beam on the Hero Card.
 class _HeroScannerPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
@@ -1043,7 +959,6 @@ class _HeroScannerPainter extends CustomPainter {
       canvas.drawLine(Offset(size.width * 0.42, y), Offset(size.width, y), gridPaint);
     }
 
-    // Soft teal ambient glow
     final glowPaint = Paint()
       ..shader = RadialGradient(
         colors: [
@@ -1058,7 +973,6 @@ class _HeroScannerPainter extends CustomPainter {
       );
     canvas.drawCircle(Offset(size.width * 0.78, size.height * 0.36), 78, glowPaint);
 
-    // Stylized slanted document sheet
     canvas.save();
     canvas.translate(size.width * 0.76, size.height * 0.35);
     canvas.rotate(-0.22);
@@ -1079,7 +993,6 @@ class _HeroScannerPainter extends CustomPainter {
         ..strokeWidth = 1.2,
     );
 
-    // Document lines
     final linePaint = Paint()
       ..color = Colors.white.withValues(alpha: 0.3)
       ..strokeWidth = 2.2
@@ -1088,7 +1001,6 @@ class _HeroScannerPainter extends CustomPainter {
     canvas.drawLine(const Offset(-24, -2), const Offset(22, -2), linePaint);
     canvas.drawLine(const Offset(-24, 8), const Offset(8, 8), linePaint);
 
-    // Glowing teal laser scan bar
     final beamPaint = Paint()
       ..color = AppColors.accentTeal
       ..strokeWidth = 2.6

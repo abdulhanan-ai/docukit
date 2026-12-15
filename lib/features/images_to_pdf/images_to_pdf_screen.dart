@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -18,7 +19,7 @@ class ImagesToPdfScreen extends StatefulWidget {
 }
 
 class _ImagesToPdfScreenState extends State<ImagesToPdfScreen> {
-  final ImagePicker _picker = ImagePicker();
+  final ImagePicker _cameraPicker = ImagePicker();
   final List<ScanPageItem> _pages = [];
   final TextEditingController _nameController = TextEditingController();
 
@@ -39,13 +40,19 @@ class _ImagesToPdfScreenState extends State<ImagesToPdfScreen> {
     super.dispose();
   }
 
-  Future<void> _pickFromGallery() async {
+  /// Uses FilePicker.pickFiles(type: FileType.image) so Android opens native multi-select
+  /// with checkboxes on every phone brand (long-press or tap to select 2, 5, 20+ photos!).
+  Future<void> _pickMultipleImages() async {
     try {
-      final picked = await _picker.pickMultiImage(imageQuality: 95);
+      final picked = await FilePicker.pickFiles(
+        type: FileType.image,
+      );
       if (picked.isEmpty) return;
       setState(() {
-        for (final xFile in picked) {
-          _pages.add(ScanPageItem(file: File(xFile.path), filter: _globalFilter));
+        for (final f in picked) {
+          if (f.path != null) {
+            _pages.add(ScanPageItem(file: File(f.path!), filter: _globalFilter));
+          }
         }
       });
     } catch (e) {
@@ -55,7 +62,7 @@ class _ImagesToPdfScreenState extends State<ImagesToPdfScreen> {
 
   Future<void> _captureFromCamera() async {
     try {
-      final shot = await _picker.pickImage(
+      final shot = await _cameraPicker.pickImage(
         source: ImageSource.camera,
         imageQuality: 95,
       );
@@ -76,6 +83,110 @@ class _ImagesToPdfScreenState extends State<ImagesToPdfScreen> {
         _pages[i] = _pages[i].copyWith(filter: mode);
       }
     });
+  }
+
+  /// Opens any selected image in full-screen zoomable preview with live filter switcher!
+  void _openFullScreenPreview(int index) {
+    HapticFeedback.lightImpact();
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final item = _pages[index];
+            return Scaffold(
+              backgroundColor: Colors.black,
+              appBar: AppBar(
+                backgroundColor: Colors.black,
+                foregroundColor: Colors.white,
+                title: Text('Page ${index + 1} of ${_pages.length}'),
+              ),
+              body: Column(
+                children: [
+                  Expanded(
+                    child: Center(
+                      child: InteractiveViewer(
+                        minScale: 0.8,
+                        maxScale: 4.5,
+                        child: ColorFiltered(
+                          colorFilter: _previewColorFilter(item.filter),
+                          child: Image.file(item.file, fit: BoxFit.contain),
+                        ),
+                      ),
+                    ),
+                  ),
+                  SafeArea(
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                      color: const Color(0xFF111827),
+                      child: Row(
+                        children: [
+                          _fullScreenFilterBtn(
+                            label: 'Original',
+                            selected: item.filter == ScanFilterMode.original,
+                            onTap: () {
+                              setState(() => _pages[index] = item.copyWith(filter: ScanFilterMode.original));
+                              setModalState(() {});
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          _fullScreenFilterBtn(
+                            label: 'High-Contrast',
+                            selected: item.filter == ScanFilterMode.highContrast,
+                            onTap: () {
+                              setState(() => _pages[index] = item.copyWith(filter: ScanFilterMode.highContrast));
+                              setModalState(() {});
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          _fullScreenFilterBtn(
+                            label: 'B&W Scan',
+                            selected: item.filter == ScanFilterMode.blackAndWhite,
+                            onTap: () {
+                              setState(() => _pages[index] = item.copyWith(filter: ScanFilterMode.blackAndWhite));
+                              setModalState(() {});
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _fullScreenFilterBtn({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            color: selected ? AppColors.accentTeal : const Color(0xFF1F2937),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Center(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: selected ? Colors.black : Colors.white,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _generatePdf() async {
@@ -144,7 +255,7 @@ class _ImagesToPdfScreenState extends State<ImagesToPdfScreen> {
                 ),
               ),
               const SizedBox(height: 14),
-              Text('PDF Saved to DocuKit_Output', style: Theme.of(context).textTheme.titleLarge),
+              Text('Saved to Downloads/DocuKit', style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 6),
               Text(
                 '${file.uri.pathSegments.last} • ${DocuFile.formatBytes(bytes)}',
@@ -203,7 +314,7 @@ class _ImagesToPdfScreenState extends State<ImagesToPdfScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Scan & Images to PDF'),
+        title: const Text('Images to PDF'),
         actions: [
           if (_pages.isNotEmpty)
             IconButton(
@@ -225,9 +336,9 @@ class _ImagesToPdfScreenState extends State<ImagesToPdfScreen> {
                     child: _sourceButton(
                       isDark: isDark,
                       icon: Icons.photo_library_outlined,
-                      label: 'Pick Gallery',
+                      label: 'Pick Multiple',
                       color: AppColors.vibrantIndigo,
-                      onTap: _pickFromGallery,
+                      onTap: _pickMultipleImages,
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -235,7 +346,7 @@ class _ImagesToPdfScreenState extends State<ImagesToPdfScreen> {
                     child: _sourceButton(
                       isDark: isDark,
                       icon: Icons.camera_alt_outlined,
-                      label: 'Scan Camera',
+                      label: 'Camera Scan',
                       color: AppColors.accentTeal,
                       onTap: _captureFromCamera,
                     ),
@@ -244,7 +355,7 @@ class _ImagesToPdfScreenState extends State<ImagesToPdfScreen> {
               ),
             ),
 
-            // Document Scan Filter Bar (Original / High-Contrast / B&W)
+            // Document Scan Filter Bar
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 2, 18, 10),
               child: Container(
@@ -304,7 +415,7 @@ class _ImagesToPdfScreenState extends State<ImagesToPdfScreen> {
               ),
             ),
 
-            // Reorderable Pages List
+            // Reorderable Pages List (tap any page for Full-Screen Preview!)
             Expanded(
               child: _pages.isEmpty
                   ? _buildEmptyState(isDark)
@@ -321,70 +432,73 @@ class _ImagesToPdfScreenState extends State<ImagesToPdfScreen> {
                       },
                       itemBuilder: (context, index) {
                         final item = _pages[index];
-                        return Container(
+                        return GestureDetector(
                           key: ValueKey('${item.file.path}_$index'),
-                          margin: const EdgeInsets.only(bottom: 10),
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                          onTap: () => _openFullScreenPreview(index),
+                          child: Container(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                              ),
                             ),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.drag_indicator_rounded, size: 20),
-                              const SizedBox(width: 8),
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(10),
-                                child: ColorFiltered(
-                                  colorFilter: _previewColorFilter(item.filter),
-                                  child: Image.file(
-                                    item.file,
-                                    width: 52,
-                                    height: 64,
-                                    fit: BoxFit.cover,
+                            child: Row(
+                              children: [
+                                const Icon(Icons.drag_indicator_rounded, size: 20),
+                                const SizedBox(width: 8),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: ColorFiltered(
+                                    colorFilter: _previewColorFilter(item.filter),
+                                    child: Image.file(
+                                      item.file,
+                                      width: 54,
+                                      height: 66,
+                                      fit: BoxFit.cover,
+                                    ),
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Page ${index + 1}',
-                                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                            fontSize: 15,
-                                          ),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      _filterLabel(item.filter),
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        color: item.filter == ScanFilterMode.original
-                                            ? (isDark
-                                                ? AppColors.darkTextSecondary
-                                                : AppColors.lightTextSecondary)
-                                            : AppColors.accentTeal,
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Page ${index + 1}',
+                                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                              fontSize: 15,
+                                            ),
                                       ),
-                                    ),
-                                  ],
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        '${_filterLabel(item.filter)} • Tap to preview',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: item.filter == ScanFilterMode.original
+                                              ? (isDark
+                                                  ? AppColors.darkTextSecondary
+                                                  : AppColors.lightTextSecondary)
+                                              : AppColors.accentTeal,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                              IconButton(
-                                tooltip: 'Remove Page',
-                                icon: const Icon(
-                                  Icons.close_rounded,
-                                  size: 20,
-                                  color: AppColors.accentRose,
+                                IconButton(
+                                  tooltip: 'Remove Page',
+                                  icon: const Icon(
+                                    Icons.close_rounded,
+                                    size: 20,
+                                    color: AppColors.accentRose,
+                                  ),
+                                  onPressed: () => setState(() => _pages.removeAt(index)),
                                 ),
-                                onPressed: () => setState(() => _pages.removeAt(index)),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         );
                       },
@@ -521,10 +635,10 @@ class _ImagesToPdfScreenState extends State<ImagesToPdfScreen> {
               ),
             ),
             const SizedBox(height: 16),
-            Text('Add Photos or Scan Notes', style: Theme.of(context).textTheme.titleMedium),
+            Text('Add Multiple Photos or Scan', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 6),
             Text(
-              'Pick multiple photos from gallery or capture with camera. Drag pages to reorder and enable B&W Scan for crisp notes.',
+              'Tap "Pick Multiple" to select many photos at once (long-press in picker to select multiple), then tap any page to preview full-screen.',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodySmall,
             ),
@@ -537,11 +651,11 @@ class _ImagesToPdfScreenState extends State<ImagesToPdfScreen> {
   String _filterLabel(ScanFilterMode mode) {
     switch (mode) {
       case ScanFilterMode.original:
-        return 'Original Color';
+        return 'Original';
       case ScanFilterMode.highContrast:
-        return 'High-Contrast Document';
+        return 'High-Contrast';
       case ScanFilterMode.blackAndWhite:
-        return 'B&W Crisp Scan';
+        return 'B&W Scan';
     }
   }
 

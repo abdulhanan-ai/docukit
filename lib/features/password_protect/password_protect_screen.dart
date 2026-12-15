@@ -67,7 +67,7 @@ class _PasswordProtectScreenState extends State<PasswordProtectScreen> {
       final base = p.basenameWithoutExtension(_selectedPdf!.path);
       final saved = await StorageService.saveBytes(
         bytes: lockedBytes,
-        baseName: '${base}_protected',
+        baseName: '${base}_locked',
         extension: '.pdf',
       );
       if (!mounted) return;
@@ -76,7 +76,7 @@ class _PasswordProtectScreenState extends State<PasswordProtectScreen> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('AES-256 Encrypted: ${p.basename(saved.path)}'),
+          content: Text('Locked PDF saved to Downloads/DocuKit (${p.basename(saved.path)})'),
           action: SnackBarAction(
             label: 'Share',
             onPressed: () => StorageService.shareFile(saved),
@@ -88,7 +88,7 @@ class _PasswordProtectScreenState extends State<PasswordProtectScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _encrypting = false);
-        _showMsg('Encryption failed (file may already be locked): $e');
+        _showMsg('Could not lock PDF (file may already be locked): $e');
       }
     }
   }
@@ -115,41 +115,25 @@ class _PasswordProtectScreenState extends State<PasswordProtectScreen> {
             : AppColors.accentEmerald;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Password Protect')),
+      appBar: AppBar(title: const Text('Lock PDF')),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Security Info Banner
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: AppColors.accentEmerald.withValues(alpha: isDark ? 0.12 : 0.1),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: AppColors.accentEmerald.withValues(alpha: 0.35),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.verified_user_rounded, color: AppColors.accentEmerald),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        'AES-256 bit encryption runs 100% locally on your device. Original file is never modified.',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: isDark
-                                  ? AppColors.darkTextPrimary
-                                  : AppColors.lightTextPrimary,
-                            ),
-                      ),
+              Text(
+                'Want to lock a PDF?',
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                      fontSize: 22,
                     ),
-                  ],
-                ),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 6),
+              Text(
+                'Pick any PDF and set a password. A new locked copy will be saved in Downloads/DocuKit.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 20),
 
               // PDF Picker Card
               TactileCard(
@@ -192,7 +176,7 @@ class _PasswordProtectScreenState extends State<PasswordProtectScreen> {
                           const SizedBox(height: 3),
                           Text(
                             _selectedPdf == null
-                                ? 'Tap to pick any PDF document'
+                                ? 'Tap to choose a PDF file'
                                 : 'Tap to choose another PDF',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
@@ -248,10 +232,10 @@ class _PasswordProtectScreenState extends State<PasswordProtectScreen> {
               const SizedBox(height: 26),
 
               TactilePrimaryButton(
-                label: 'Encrypt & Save Protected PDF',
-                icon: Icons.enhanced_encryption_rounded,
+                label: 'Lock & Save PDF',
+                icon: Icons.lock_rounded,
                 isLoading: _encrypting,
-                loadingText: 'Encrypting with AES-256...',
+                loadingText: 'Locking PDF...',
                 onPressed: _selectedPdf == null ? _pickPdf : _encryptAndSave,
               ),
             ],

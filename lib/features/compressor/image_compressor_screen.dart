@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -63,6 +62,30 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
     }
   }
 
+  void _openFullScreenPreview() {
+    if (_selectedFile == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(
+            backgroundColor: Colors.black,
+            foregroundColor: Colors.white,
+            title: Text(p.basename(_selectedFile!.path)),
+          ),
+          body: Center(
+            child: InteractiveViewer(
+              minScale: 0.8,
+              maxScale: 4.5,
+              child: Image.file(_selectedFile!, fit: BoxFit.contain),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _scheduleEstimate() {
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 220), _runLiveCompressionEstimate);
@@ -117,7 +140,9 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Saved ${p.basename(saved.path)} (${DocuFile.formatBytes(outputBytes.length)})'),
+          content: Text(
+            'Saved to Downloads/DocuKit (${DocuFile.formatBytes(outputBytes.length)})',
+          ),
           action: SnackBarAction(
             label: 'Share',
             onPressed: () => StorageService.shareFile(saved),
@@ -134,43 +159,16 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
     }
   }
 
-  void _cycleResolution() {
+  void _setResolution(ResolutionPreset preset) {
     HapticFeedback.selectionClick();
-    setState(() {
-      if (_resolution == ResolutionPreset.original) {
-        _resolution = ResolutionPreset.hd1920;
-      } else if (_resolution == ResolutionPreset.hd1920) {
-        _resolution = ResolutionPreset.medium1280;
-      } else {
-        _resolution = ResolutionPreset.original;
-      }
-    });
+    setState(() => _resolution = preset);
     _scheduleEstimate();
   }
 
-  void _toggleFormat() {
+  void _setFormat(OutputFormat fmt) {
     HapticFeedback.selectionClick();
-    setState(() {
-      _format = _format == OutputFormat.jpeg ? OutputFormat.pdf : OutputFormat.jpeg;
-    });
+    setState(() => _format = fmt);
     _scheduleEstimate();
-  }
-
-  String get _resolutionLabel {
-    switch (_resolution) {
-      case ResolutionPreset.original:
-        return 'Resolution: Original';
-      case ResolutionPreset.hd1920:
-        return 'Resolution: HD (1920px)';
-      case ResolutionPreset.medium1280:
-        return 'Resolution: Compact (1280px)';
-    }
-  }
-
-  String get _qualityDescription {
-    if (_quality <= 35) return 'Maximum size reduction for fast uploads';
-    if (_quality <= 80) return 'Optimized resolution with crisp text legibility';
-    return 'Near-lossless quality with lighter compression';
   }
 
   @override
@@ -180,7 +178,7 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
     final afterBytes = _compressedPreviewBytes?.length ?? beforeBytes;
     final savedBytes = (beforeBytes - afterBytes).clamp(0, beforeBytes);
     final savedPercent = beforeBytes > 0 ? ((savedBytes / beforeBytes) * 100).round() : 0;
-    final afterRatio = beforeBytes > 0 ? (afterBytes / beforeBytes).clamp(0.06, 1.0) : 0.0;
+    final afterRatio = beforeBytes > 0 ? (afterBytes / beforeBytes).clamp(0.05, 1.0) : 0.0;
 
     return Scaffold(
       appBar: AppBar(
@@ -200,11 +198,11 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 1. Image Preview Card (matching right reference mockup)
+              // 1. Image Preview Card (tap to view fullscreen, or pick image)
               _buildPreviewCard(isDark),
               const SizedBox(height: 16),
 
-              // 2. Visual Before / After Compression Bars Card
+              // 2. Clean Side-by-Side Before vs After Size Comparison Card
               _buildBeforeAfterCard(
                 isDark: isDark,
                 beforeBytes: beforeBytes,
@@ -215,11 +213,11 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
               ),
               const SizedBox(height: 20),
 
-              // 3. Compression Quality Slider
+              // 3. Quality Slider
               Row(
                 children: [
                   Text(
-                    'Compression Quality: ${_quality.round()}%',
+                    'Quality: ${_quality.round()}%',
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
@@ -248,58 +246,54 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Low (25%)', style: Theme.of(context).textTheme.bodySmall),
+                  Text('Small (20%)', style: Theme.of(context).textTheme.bodySmall),
                   Text('Balanced (75%)', style: Theme.of(context).textTheme.bodySmall),
-                  Text('High (90%)', style: Theme.of(context).textTheme.bodySmall),
+                  Text('High (95%)', style: Theme.of(context).textTheme.bodySmall),
                 ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _qualityDescription,
-                style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(height: 20),
 
-              // 4. Target Settings Chips
+              // 4. Proper Segmented Resolution Selector
               Text(
-                'Target Settings',
+                'Resolution',
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
               ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _settingChip(
-                    isDark: isDark,
-                    label: _format == OutputFormat.jpeg ? 'Format: JPEG' : 'Format: PDF',
-                    icon: Icons.swap_horiz_rounded,
-                    onTap: _toggleFormat,
-                  ),
-                  _settingChip(
-                    isDark: isDark,
-                    label: _resolutionLabel,
-                    icon: Icons.aspect_ratio_rounded,
-                    onTap: _cycleResolution,
-                  ),
-                  _settingChip(
-                    isDark: isDark,
-                    label: 'Non-Destructive [✓]',
-                    icon: Icons.shield_outlined,
-                    onTap: null,
-                  ),
+              const SizedBox(height: 8),
+              _buildSegmentedRow(
+                isDark: isDark,
+                items: [
+                  ('Original', _resolution == ResolutionPreset.original, () => _setResolution(ResolutionPreset.original)),
+                  ('HD 1920', _resolution == ResolutionPreset.hd1920, () => _setResolution(ResolutionPreset.hd1920)),
+                  ('Compact', _resolution == ResolutionPreset.medium1280, () => _setResolution(ResolutionPreset.medium1280)),
+                ],
+              ),
+              const SizedBox(height: 16),
+
+              // 5. Proper Segmented Output Format Selector
+              Text(
+                'Output Format',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+              const SizedBox(height: 8),
+              _buildSegmentedRow(
+                isDark: isDark,
+                items: [
+                  ('JPEG Image', _format == OutputFormat.jpeg, () => _setFormat(OutputFormat.jpeg)),
+                  ('PDF Document', _format == OutputFormat.pdf, () => _setFormat(OutputFormat.pdf)),
                 ],
               ),
               const SizedBox(height: 26),
 
-              // 5. Primary Animated Compress & Save Button
+              // 6. Compress & Save Button
               TactilePrimaryButton(
                 label: _selectedFile == null ? 'Select an Image First' : 'Compress & Save',
                 icon: Icons.download_rounded,
                 isLoading: _saving,
-                loadingText: 'Compressing & Saving...',
+                loadingText: 'Saving to Downloads...',
                 onPressed: _selectedFile == null ? _pickImage : _compressAndSave,
               ),
             ],
@@ -311,7 +305,7 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
 
   Widget _buildPreviewCard(bool isDark) {
     return TactileCard(
-      onTap: _pickImage,
+      onTap: _selectedFile == null ? _pickImage : _openFullScreenPreview,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
@@ -319,13 +313,6 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
         border: Border.all(
           color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
         ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.05),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
-          ),
-        ],
       ),
       child: Column(
         children: [
@@ -353,22 +340,44 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Original file stays 100% untouched',
+                        'Compressed copy saves to Downloads/DocuKit',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
                   )
-                : Image.file(_selectedFile!, fit: BoxFit.contain),
+                : Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Image.file(_selectedFile!, fit: BoxFit.contain),
+                      Positioned(
+                        right: 8,
+                        bottom: 8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.65),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.fullscreen_rounded, color: Colors.white, size: 15),
+                              SizedBox(width: 4),
+                              Text('Full view', style: TextStyle(color: Colors.white, fontSize: 11)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
           ),
           if (_selectedFile != null && _imageInfo != null) ...[
             const SizedBox(height: 10),
             Text(
-              'Selected: ${p.basename(_selectedFile!.path)} • ${DocuFile.formatBytes(_imageInfo!.sizeBytes)} • ${_imageInfo!.width}×${_imageInfo!.height}',
+              '${p.basename(_selectedFile!.path)} • ${_imageInfo!.width}×${_imageInfo!.height}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w500,
-                  ),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w500),
             ),
           ],
         ],
@@ -384,7 +393,7 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
     required int savedPercent,
     required double afterRatio,
   }) {
-    final trackBg = isDark ? AppColors.darkBg : const Color(0xFFE7E4DC);
+    final trackBg = isDark ? AppColors.darkBg : AppColors.lightSurfaceElevated;
     final accent = isDark ? AppColors.accentTeal : AppColors.primaryIndigo;
 
     return Container(
@@ -396,72 +405,70 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
         border: Border.all(
           color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
         ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.04),
-            blurRadius: 14,
-            offset: const Offset(0, 5),
-          ),
-        ],
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            _selectedFile == null
-                ? 'Before: —'
-                : 'Before: ${DocuFile.formatBytes(beforeBytes)}',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-          ),
-          const SizedBox(height: 6),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: LinearProgressIndicator(
-              value: _selectedFile == null ? 0 : 0.92,
-              minHeight: 8,
-              backgroundColor: trackBg,
-              valueColor: AlwaysStoppedAnimation<Color>(
-                isDark ? const Color(0xFF475569) : const Color(0xFF7B8194),
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
           Row(
             children: [
-              Text(
-                'After: ',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
+              // Before Stat
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Original', style: Theme.of(context).textTheme.bodySmall),
+                    const SizedBox(height: 3),
+                    Text(
+                      _selectedFile == null ? '—' : DocuFile.formatBytes(beforeBytes),
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
                     ),
+                  ],
+                ),
               ),
-              Text(
-                _selectedFile == null ? '—' : DocuFile.formatBytes(afterBytes),
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      color: accent,
+              Icon(
+                Icons.arrow_forward_rounded,
+                color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+              ),
+              // After Stat
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text('Compressed', style: Theme.of(context).textTheme.bodySmall),
+                    const SizedBox(height: 3),
+                    Text(
+                      _selectedFile == null ? '—' : DocuFile.formatBytes(afterBytes),
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: accent,
+                          ),
                     ),
+                  ],
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 14),
+          // Clean Single Ratio Bar showing compressed vs original
           LayoutBuilder(
             builder: (context, constraints) => Container(
-              height: 8,
+              height: 10,
               width: double.infinity,
               decoration: BoxDecoration(
                 color: trackBg,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
               ),
               alignment: Alignment.centerLeft,
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 350),
+                duration: const Duration(milliseconds: 300),
                 curve: Curves.easeOutCubic,
-                width: constraints.maxWidth * afterRatio,
-                height: 8,
+                width: _selectedFile == null ? 0 : constraints.maxWidth * afterRatio,
+                height: 10,
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(10),
                   gradient: LinearGradient(
                     colors: isDark
                         ? [AppColors.accentTeal, AppColors.vibrantIndigo]
@@ -472,67 +479,82 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-            decoration: BoxDecoration(
-              color: isDark
-                  ? AppColors.darkSurfaceElevated
-                  : AppColors.lightSurfaceElevated,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Text(
-              _selectedFile == null
-                  ? 'Select an image to see live savings'
-                  : '$savedPercent% Saved (${DocuFile.formatBytes(savedBytes)} recovered)',
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-                color: savedPercent > 0
-                    ? (isDark ? AppColors.accentTeal : AppColors.lightTextPrimary)
-                    : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                _selectedFile == null
+                    ? 'Select an image to preview savings'
+                    : '${DocuFile.formatBytes(savedBytes)} saved',
+                style: Theme.of(context).textTheme.bodySmall,
               ),
-            ),
+              if (_selectedFile != null)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppColors.accentEmerald.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    savedPercent > 0 ? '-$savedPercent% Smaller' : 'Same Size',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.accentEmerald,
+                    ),
+                  ),
+                ),
+            ],
           ),
         ],
       ),
     );
   }
 
-  Widget _settingChip({
+  Widget _buildSegmentedRow({
     required bool isDark,
-    required String label,
-    required IconData icon,
-    required VoidCallback? onTap,
+    required List<(String, bool, VoidCallback)> items,
   }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-          ),
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.darkSurface : AppColors.lightSurfaceElevated,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 15,
-              color: isDark ? AppColors.accentTeal : AppColors.primaryIndigo,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+      ),
+      child: Row(
+        children: items.map((entry) {
+          final (label, selected, onTap) = entry;
+          return Expanded(
+            child: GestureDetector(
+              onTap: onTap,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                padding: const EdgeInsets.symmetric(vertical: 11),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? (isDark ? AppColors.vibrantIndigo : AppColors.primaryIndigo)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Center(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: selected
+                          ? Colors.white
+                          : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
+                    ),
                   ),
+                ),
+              ),
             ),
-          ],
-        ),
+          );
+        }).toList(),
       ),
     );
   }

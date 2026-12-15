@@ -143,7 +143,7 @@ class _MergeSplitScreenState extends State<MergeSplitScreen> {
   void _showDoneSnack(File saved, int bytes) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Saved ${p.basename(saved.path)} (${DocuFile.formatBytes(bytes)})'),
+        content: Text('Saved to Downloads/DocuKit (${DocuFile.formatBytes(bytes)})'),
         action: SnackBarAction(
           label: 'Open',
           onPressed: () => Navigator.of(context).push(

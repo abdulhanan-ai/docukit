@@ -9,10 +9,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
 
     expect(find.text('DocuKit'), findsOneWidget);
-    expect(find.text('Offline'), findsOneWidget);
     expect(find.text('Image Compressor'), findsOneWidget);
     expect(find.text('Merge & Split'), findsOneWidget);
     expect(find.text('PDF Viewer'), findsOneWidget);
-    expect(find.text('Password Protect'), findsOneWidget);
+    expect(find.text('Lock PDF'), findsOneWidget);
   });
 }

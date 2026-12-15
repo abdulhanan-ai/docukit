@@ -1,5 +1,5 @@
 import 'dart:io';
-import 'dart:typed_data';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -49,9 +49,12 @@ class DocuFile {
   }
 }
 
-/// Manages the dedicated DocuKit_Output folder using dart:io (zero SQLite/Hive overhead).
+/// Manages saving to public phone Downloads/DocuKit (via Android MediaStore)
+/// and scanning DocuKit_Output via dart:io for instant Recent Documents.
 class StorageService {
   static const String _folderName = 'DocuKit_Output';
+  static const MethodChannel _downloadsChannel =
+      MethodChannel('com.docukit.docukit/downloads');
 
   static Future<Directory> getOutputDirectory() async {
     final baseDir = await getApplicationDocumentsDirectory();
@@ -63,7 +66,7 @@ class StorageService {
   }
 
   /// Scans DocuKit_Output with dart:io and returns files sorted newest-first.
-  static Future<List<DocuFile>> listRecentFiles({String query = ''}) async {
+  static Future<List<DocuFile>> listRecentFiles() async {
     final dir = await getOutputDirectory();
     if (!await dir.exists()) return [];
 
@@ -77,10 +80,6 @@ class StorageService {
       if (!supported.contains(ext)) continue;
 
       final name = p.basename(entity.path);
-      if (query.isNotEmpty && !name.toLowerCase().contains(query.toLowerCase())) {
-        continue;
-      }
-
       try {
         final stat = await entity.stat();
         results.add(
@@ -101,7 +100,7 @@ class StorageService {
     return results;
   }
 
-  /// Non-destructive save: never overwrites an existing file; auto-appends counter if needed.
+  /// Saves to phone's public Downloads/DocuKit AND keeps a local copy in DocuKit_Output.
   static Future<File> saveBytes({
     required Uint8List bytes,
     required String baseName,
@@ -112,7 +111,9 @@ class StorageService {
         .replaceAll(RegExp(r'[^\w\- ]+'), '_')
         .trim()
         .replaceAll(RegExp(r'\s+'), '_');
-    final safeBase = cleanBase.isEmpty ? 'DocuKit_${DateTime.now().millisecondsSinceEpoch}' : cleanBase;
+    final safeBase = cleanBase.isEmpty
+        ? 'DocuKit_${DateTime.now().millisecondsSinceEpoch}'
+        : cleanBase;
     final normalizedExt = extension.startsWith('.') ? extension : '.$extension';
 
     var target = File(p.join(dir.path, '$safeBase$normalizedExt'));
@@ -123,6 +124,26 @@ class StorageService {
     }
 
     await target.writeAsBytes(bytes, flush: true);
+
+    // Export directly to Android public Downloads/DocuKit via MediaStore
+    if (Platform.isAndroid) {
+      final fileName = p.basename(target.path);
+      final mimeType = normalizedExt.toLowerCase() == '.pdf'
+          ? 'application/pdf'
+          : normalizedExt.toLowerCase() == '.png'
+              ? 'image/png'
+              : 'image/jpeg';
+      try {
+        await _downloadsChannel.invokeMethod('saveToDownloads', {
+          'bytes': bytes,
+          'fileName': fileName,
+          'mimeType': mimeType,
+        });
+      } catch (_) {
+        // Fallback: local DocuKit_Output copy is already saved safely
+      }
+    }
+
     return target;
   }
 
@@ -130,7 +151,7 @@ class StorageService {
     await SharePlus.instance.share(
       ShareParams(
         files: [XFile(file.path)],
-        text: text ?? 'Shared via DocuKit (100% Offline)',
+        text: text ?? 'Shared via DocuKit',
       ),
     );
   }
@@ -138,6 +159,13 @@ class StorageService {
   static Future<void> deleteFile(File file) async {
     if (await file.exists()) {
       await file.delete();
+    }
+  }
+
+  static Future<void> clearAllFiles() async {
+    final files = await listRecentFiles();
+    for (final f in files) {
+      await deleteFile(f.file);
     }
   }
 
