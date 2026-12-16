@@ -4,7 +4,11 @@
 
 ---
 
-## Key Features (v1.0)
+## Download
+
+Get the latest Android APK from the [Releases page](https://github.com/abdulhanan-ai/docukit/releases/latest) — download the newest `DocuKit-v*.apk` listed there and install it on your phone. DocuKit works fully offline; no account and no internet connection are needed.
+
+## Key Features
 
 - **Scan & Convert Images to PDF:**
   - Pick multiple images from Gallery or capture directly via Camera.
@@ -24,6 +28,7 @@
   - Directly scans the dedicated `DocuKit_Output` folder via `dart:io`, sorted newest-first, with search, rename, delete, and 1-tap Share.
 - **Modern Adaptive UI:**
   - Sleek **Dark Slate-Navy** mode & warm **Clean Light** mode with persistent theme toggle, bento dashboard cards, tactile scale animations, and haptic feedback.
+- **Open PDFs and images with DocuKit:** Open supported files directly from other apps using Android's "Open with" option.
 
 ---
 
@@ -67,7 +72,7 @@ lib/
 ## Getting Started
 
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/abdulhanan-ai/docukit.git
 cd docukit
 flutter pub get
 flutter build apk --release
